@@ -1504,9 +1504,10 @@ function lineQuotaHtml(v) {
 // "ดูตัวอย่าง" that draws a made-up card the way LINE shows it.
 const LINE_SEV_COLOR = { วิกฤต: 'crit', สูง: 'high', กลาง: 'mid' };
 function linePreviewRows(rows, rank) {
-  return rows.map((r, k) => `<div class="lp-row"><span class="lp-bar sev-${LINE_SEV_COLOR[r.severity] || 'mid'}" aria-hidden="true"></span>
-    <div class="lp-main"><div class="lp-top"><b>${rank ? `${k + 1}. ${esc(r.branch)}` : esc(r.head)}</b><b class="lp-amt sev-t-${LINE_SEV_COLOR[r.severity] || 'mid'}">${rank ? (r.count ? `${r.count} ใบ` : `(${r.weak} ใบ)`) : '฿' + nTh(r.baht)}</b></div>
-    <div class="lp-meta">${rank ? [r.count ? `ค้างนานสุด ${r.oldest} วัน` : 'ไม่มีใบที่มีหลักฐานชัด', r.weak ? `อิงวันนัดส่งอีก ${r.weak} ใบ` : '', `฿${nTh(r.baht)}`].filter(Boolean).join(' · ') : esc(r.meta)} <span class="lp-sev">· ${esc(r.severity)}</span></div></div></div>`).join('');
+  // A branch with only due-date POs is grey and has no severity, as on the real card.
+  return rows.map((r, k) => `<div class="lp-row"><span class="lp-bar sev-${rank && !r.count ? 'none' : LINE_SEV_COLOR[r.severity] || 'mid'}" aria-hidden="true"></span>
+    <div class="lp-main"><div class="lp-top"><b>${rank ? `${k + 1}. ${esc(r.branch)}` : esc(r.head)}</b><b class="lp-amt sev-t-${rank && !r.count ? 'none' : LINE_SEV_COLOR[r.severity] || 'mid'}">${rank ? (r.count ? `${r.count} ใบ` : `(${r.weak} ใบ)`) : '฿' + nTh(r.baht)}</b></div>
+    <div class="lp-meta">${rank ? [r.count ? `ค้างนานสุด ${r.oldest} วัน` : 'ไม่มีใบที่มีหลักฐานชัด', r.weak ? `อิงวันนัดส่งอีก ${r.weak} ใบ` : '', `฿${nTh(r.baht)}`].filter(Boolean).join(' · ') : esc(r.meta)}${rank && !r.count ? '' : ` <span class="lp-sev">· ${esc(r.severity)}</span>`}</div></div></div>`).join('');
 }
 function linePreviewCard(name, rows, rank, caption, unit = 'เรื่อง') {
   const total = rank ? rows.reduce((t, r) => t + r.count + (r.weak || 0), 0) : rows.length;

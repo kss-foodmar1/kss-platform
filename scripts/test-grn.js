@@ -98,6 +98,13 @@ check('every LINE topic says what it shows, who it is for, and has a sample', al
       await pool.query(`UPDATE fmh_report_cache SET synced_at = NOW() - INTERVAL 3 DAY WHERE company_id = ?`, [cid]);
       const cur = await line.current(cid, { lineOnly: true });
       check('LINE leaves out a stale topic and says why', !cur.items.some((x) => x.watcher === 'grn') && cur.notes.some((n) => /ยังไม่อัปเดต/.test(n)), JSON.stringify(cur.notes));
+      check('the held-back topic is listed with when the data is from', cur.paused.length === 1 && cur.paused[0].key === 'grn' && cur.paused[0].as_of, JSON.stringify(cur.paused));
+      const st = await line.statusFor(cid, { watchers: null, branches: null });
+      check('"สถานะ" in a group says the topic is paused today, never just "nothing wrong"', /สาขายังไม่กดรับของ: งดวันนี้ ข้อมูล FMH ล่าสุด/.test(st) && !/^[^\n]*: ไม่มีเรื่องผิดปกติ$/m.test(st.split('\n')[0]), st);
+      const card = JSON.stringify(line.digestMessages([], { today, open: [], paused: cur.paused }));
+      check('the card says it too', /งดวันนี้/.test(card) && /ในหัวข้อที่ตรวจได้/.test(card), card.slice(0, 300));
+      const st2 = await line.statusFor(cid, { watchers: ['price'], branches: null });
+      check('a group not receiving that topic is not told about it', !/งดวันนี้/.test(st2), st2);
     } finally {
       await pool.query(`DELETE FROM companies WHERE id = ?`, [cid]);
     }
