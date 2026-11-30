@@ -1505,16 +1505,18 @@ function lineQuotaHtml(v) {
 const LINE_SEV_COLOR = { วิกฤต: 'crit', สูง: 'high', กลาง: 'mid' };
 function linePreviewRows(rows, rank) {
   return rows.map((r, k) => `<div class="lp-row"><span class="lp-bar sev-${LINE_SEV_COLOR[r.severity] || 'mid'}" aria-hidden="true"></span>
-    <div class="lp-main"><div class="lp-top"><b>${rank ? `${k + 1}. ${esc(r.branch)}` : esc(r.head)}</b><b class="lp-amt sev-t-${LINE_SEV_COLOR[r.severity] || 'mid'}">${rank ? `${r.count} ใบ` : '฿' + nTh(r.baht)}</b></div>
-    <div class="lp-meta">${rank ? `ค้างนานสุด ${r.oldest} วัน · ฿${nTh(r.baht)}` : esc(r.meta)} <span class="lp-sev">· ${esc(r.severity)}</span></div></div></div>`).join('');
+    <div class="lp-main"><div class="lp-top"><b>${rank ? `${k + 1}. ${esc(r.branch)}` : esc(r.head)}</b><b class="lp-amt sev-t-${LINE_SEV_COLOR[r.severity] || 'mid'}">${rank ? (r.count ? `${r.count} ใบ` : `(${r.weak} ใบ)`) : '฿' + nTh(r.baht)}</b></div>
+    <div class="lp-meta">${rank ? [r.count ? `ค้างนานสุด ${r.oldest} วัน` : 'ไม่มีใบที่มีหลักฐานชัด', r.weak ? `อิงวันนัดส่งอีก ${r.weak} ใบ` : '', `฿${nTh(r.baht)}`].filter(Boolean).join(' · ') : esc(r.meta)} <span class="lp-sev">· ${esc(r.severity)}</span></div></div></div>`).join('');
 }
 function linePreviewCard(name, rows, rank, caption, unit = 'เรื่อง') {
-  const total = rank ? rows.reduce((t, r) => t + r.count, 0) : rows.length;
+  const total = rank ? rows.reduce((t, r) => t + r.count + (r.weak || 0), 0) : rows.length;
+  // The card is the LINE message itself, which goes out in Thai: never half-translated (data-no-i18n).
   return `<figure class="lp-card"><figcaption class="lp-cap">${esc(caption)}</figcaption>
-    <div class="lp-head"><b>${esc(name)}</b><span class="lp-chip">${total} ${rank ? 'ใบ' : unit}</span></div>
-    <div class="lp-body">${linePreviewRows(rows, rank)}</div></figure>`;
+    <div class="lp-head" data-no-i18n lang="th"><b>${esc(name)}</b><span class="lp-chip">${total} ${rank ? 'ใบ' : unit}</span></div>
+    <div class="lp-body" data-no-i18n lang="th">${linePreviewRows(rows, rank)}</div></figure>`;
 }
-function lineTopicAbout(w, idSuffix) {
+// compact: inside a group only the preview (what it shows is explained once, in the company settings).
+function lineTopicAbout(w, idSuffix, { compact = false } = {}) {
   const a = w.about;
   if (!a) return '';
   const id = `lp-${w.key}-${idSuffix}`;
@@ -1522,8 +1524,8 @@ function lineTopicAbout(w, idSuffix) {
   const cards = a.sample_rank
     ? linePreviewCard(w.name, a.sample_rank, true, 'กลุ่มที่มีหลายสาขา (เช่น ผู้บริหาร) เห็นแบบนี้') + linePreviewCard(w.name, a.sample, false, 'กลุ่มที่จำกัดสาขาเห็นเฉพาะใบของสาขาตัวเอง', unit)
     : linePreviewCard(w.name, a.sample, false, 'ตัวอย่างการ์ดในกลุ่ม LINE', unit);
-  return `<div class="lt-about"><p class="lt-sees">${esc(a.sees)}</p><p class="lt-who">เหมาะกับ: ${esc(a.who)}</p>
-    <button type="button" class="lt-preview-btn" aria-expanded="false" aria-controls="${id}">ดูตัวอย่าง</button>
+  return `<div class="lt-about${compact ? ' compact' : ''}">${compact ? '' : `<p class="lt-sees">${esc(a.sees)}</p><p class="lt-who">เหมาะกับ: ${esc(a.who)}</p>`}
+    <button type="button" class="lt-preview-btn" aria-expanded="false" aria-controls="${id}" aria-label="ดูตัวอย่าง: ${esc(w.name)}" data-name="${esc(w.name)}">ดูตัวอย่าง</button>
     <div class="lt-preview" id="${id}" hidden>${cards}<p class="helper-text">ข้อมูลในตัวอย่างเป็นข้อมูลสมมติ ตัวเลขจริงมาจากข้อมูล FMH ของบริษัทนี้</p></div></div>`;
 }
 function wirePreviews(root) {
@@ -1532,6 +1534,7 @@ function wirePreviews(root) {
     box.hidden = !box.hidden;
     b.setAttribute('aria-expanded', String(!box.hidden));
     b.textContent = box.hidden ? 'ดูตัวอย่าง' : 'ซ่อนตัวอย่าง';
+    b.setAttribute('aria-label', `${b.textContent}: ${b.dataset.name}`);
   }));
 }
 
@@ -1550,7 +1553,7 @@ function lineGroupHtml(g, v) {
     <label class="check-row"><input type="checkbox" class="lg-enabled" ${g.enabled ? 'checked' : ''}> ส่งแจ้งเตือนเข้ากลุ่มนี้</label>
     <fieldset class="line-watchers">
       <legend>กลุ่มนี้รับเรื่อง</legend>
-      <div class="lg-watchers">${(v.watchers || []).map((w) => `<div class="lt-item"><label class="check-row"><input type="checkbox" class="lg-w" value="${esc(w.key)}" ${watchAll || g.watchers.includes(w.key) ? 'checked' : ''}> <span>${esc(w.name)}${w.line ? '' : ' <span class="muted">(ปิดทั้งบริษัทอยู่ — เปิดได้ที่ "ตั้งค่าทั้งบริษัท")</span>'}</span></label>${lineTopicAbout(w, 'g' + g.id)}</div>`).join('')}</div>
+      <div class="lg-watchers">${(v.watchers || []).map((w) => `<div class="lt-item"><label class="check-row"><input type="checkbox" class="lg-w" value="${esc(w.key)}" ${watchAll || g.watchers.includes(w.key) ? 'checked' : ''}> <span>${esc(w.name)}${w.line ? '' : ' <span class="muted">(ปิดทั้งบริษัทอยู่ — เปิดได้ที่ "ตั้งค่าทั้งบริษัท")</span>'}</span></label>${lineTopicAbout(w, 'g' + g.id, { compact: true })}</div>`).join('')}</div>
       <label class="w-num">รับตั้งแต่ระดับ
         <select class="lg-sev" aria-label="ระดับความรุนแรงขั้นต่ำ">${LINE_SEVS.map((s) => `<option value="${s}"${g.min_severity === s ? ' selected' : ''}>${s === 'กลาง' ? 'ทุกระดับ (กลางขึ้นไป)' : s === 'สูง' ? 'สูงขึ้นไป' : 'วิกฤตเท่านั้น'}</option>`).join('')}</select>
       </label>
@@ -1656,7 +1659,7 @@ async function renderLinePanel(container, companyId, flash = '') {
             ${'threshold' in w.defaults ? `<label class="w-num">แพงขึ้นเกิน <input type="number" min="0" step="1" class="w-threshold" value="${esc(w.threshold)}"> %</label>` : ''}
             ${'min_impact' in w.defaults ? `<label class="w-num">และจ่ายเกินอย่างน้อย ฿<input type="number" min="0" step="50" class="w-min" value="${esc(w.min_impact)}"></label>` : ''}
             ${'days' in w.defaults ? `<label class="w-num">ค้างเกิน <input type="number" min="1" step="1" class="w-days" value="${esc(w.days)}"> วัน</label>` : ''}
-            ${'grace_days' in w.defaults ? `<label class="w-num">ถ้าไม่มีใบส่งของ (DO) ให้เผื่อหลังวันนัดส่ง <input type="number" min="0" max="7" step="1" class="w-grace" value="${esc(w.grace_days)}"> วัน</label>` : ''}
+            ${'grace_days' in w.defaults ? `<label class="w-num">ถ้าไม่มีใบส่งของ (DO) ให้เผื่อหลังวันนัดส่ง <input type="number" min="0" max="7" step="1" class="w-grace" value="${esc(w.grace_days)}"> วัน <span class="muted">(ใช้กับ "ซัพพลายเออร์อาจยังไม่ส่งของ" ด้วย)</span></label>` : ''}
             ${lineTopicAbout(w, 'c')}
           </div>`).join('')}
         <p class="helper-text">เกณฑ์ชุดเดียวกันใช้กับ widget ตัวเตือนบน Dashboard ตัวเลขในการ์ด LINE จึงตรงกับหน้าจอ ตัวเตือนที่ปิดตรงนี้จะไม่ส่งเข้ากลุ่มไหนเลย</p>

@@ -12,7 +12,9 @@ const today = '2026-11-30';
 const po = (no, o) => ({ po_number: no, order_status: 'APPROVED', supplier: 'ผักสด จำกัด', branch: 'สาขา สยาม', requested_delivery_date: '2026-11-28', order_date: '2026-11-25', po_total: 1000, ...o });
 const rows = [
   // 1) a DO from the CK yesterday, not received → counts from the DO date
-  po('PO-1', { supplier: 'ครัวกลาง', do_date: '2026-11-29', do_number: 'DO-1', requested_delivery_date: '2026-11-30' }),
+  po('PO-1', { supplier: 'ครัวกลาง', do_date: '2026-11-29', do_number: 'DO-1', requested_delivery_date: '2026-11-29', po_total: 15000 }),
+  // DO issued the evening before a delivery due today → not yet (counts from the later date)
+  po('PO-1b', { supplier: 'ครัวกลาง', do_date: '2026-11-29', do_number: 'DO-1b', requested_delivery_date: '2026-11-30' }),
   // DO today → not yet (the branch still has today)
   po('PO-2', { supplier: 'ครัวกลาง', do_date: '2026-11-30', do_number: 'DO-2' }),
   // 2) same supplier + same delivery date: บางนา received, สยาม did not
@@ -34,11 +36,14 @@ const rows = [
 const { branch, supplier } = alerts.notReceived(rows, { today, grace: 1 });
 const by = Object.fromEntries(branch.map((f) => [f.key, f]));
 
-check('DO from the CK: counts from the DO date, labelled ครัวกลาง', by['PO-1'] && by['PO-1'].basis === 'do' && by['PO-1'].age_days === 1 && /ครัวกลางส่งแล้ว/.test(by['PO-1'].detail), JSON.stringify(by['PO-1']));
+check('DO from the CK: counts from the DO date, labelled ครัวกลาง', by['PO-1'] && by['PO-1'].basis === 'do' && by['PO-1'].age_days === 1 && /ครัวกลางออกใบส่งของแล้ว/.test(by['PO-1'].detail), JSON.stringify(by['PO-1']));
 check('DO today: not yet late', !by['PO-2']);
+check('DO issued before the delivery date: counts from the delivery date, not the DO', !by['PO-1b']);
 check('another branch received the same delivery: counts, at least สูง', by['PO-4'] && by['PO-4'].basis === 'peer' && by['PO-4'].severity === 'สูง' && /สาขาอื่นรับ/.test(by['PO-4'].detail), JSON.stringify(by['PO-4']));
 check('no evidence: due date + grace day, says it is based on the due date', by['PO-5'] && by['PO-5'].basis === 'due' && /อิงวันนัดส่ง/.test(by['PO-5'].detail), JSON.stringify(by['PO-5']));
-check('≥ ฿10,000 is วิกฤต', by['PO-5'] && by['PO-5'].severity === 'วิกฤต');
+check('≥ ฿10,000 with a DO is วิกฤต', by['PO-1'] && by['PO-1'].severity === 'วิกฤต');
+check('only the due date as evidence: never above กลาง, even at ≥ ฿10,000', by['PO-5'] && by['PO-5'].severity === 'กลาง', JSON.stringify(by['PO-5']));
+check('only the due date: stays กลาง however long', alerts.notReceived(rows, { today: '2026-12-10', grace: 1 }).branch.find((f) => f.key === 'PO-5').severity === 'กลาง');
 check('inside the grace day: not yet', !by['PO-6']);
 check('a whole route waiting goes to the supplier list, not the branches', !by['PO-7'] && !by['PO-8'] && supplier.length === 1 && supplier[0].branch === '' && /2 สาขา/.test(supplier[0].detail), JSON.stringify(supplier));
 check('cancelled, pending and received POs never count', !by['PO-9'] && !by['PO-10'] && !by['PO-11']);
@@ -50,14 +55,14 @@ check('grace 0: due date passed yesterday counts today', !!alerts.notReceived(ro
 
 // ranking: worst branch first
 const rk = alerts.branchRanking(branch);
-check('ranking: one row per branch with count, oldest, value', rk.length === 2 && rk.every((x) => x.count >= 1 && x.oldest >= 1), JSON.stringify(rk));
-check('ranking: the branch with a วิกฤต PO comes first', rk[0].branch === 'สาขา อโศก' && rk[0].worst === 'วิกฤต', JSON.stringify(rk[0]));
+check('ranking: one row per branch; due-date POs counted apart', rk.length === 2 && rk.find((x) => x.branch === 'สาขา อโศก').count === 0 && rk.find((x) => x.branch === 'สาขา อโศก').weak === 1, JSON.stringify(rk));
+check('ranking: a branch with evidence comes before one with only due-date POs', rk[0].branch === 'สาขา สยาม' && rk[0].worst === 'วิกฤต' && rk[0].count === 2, JSON.stringify(rk[0]));
 
 // LINE card: executives (several branches) get the ranking; a branch group gets its POs
 const items = branch.map((f) => ({ ...f, watcher: 'grn', rank: f.impact, is_active: 1 }));
 const exec = line.digestMessages(items, { today, open: items, company: 'ร้านเดโม' });
 const execText = JSON.stringify(exec);
-check('executives card ranks branches', /1\. สาขา อโศก/.test(execText) && /ค้างนานสุด/.test(execText), execText.slice(0, 300));
+check('executives card ranks branches, due-date POs shown apart', /1\. สาขา สยาม/.test(execText) && /ค้างนานสุด/.test(execText) && /อิงวันนัดส่งอีก 1 ใบ/.test(execText), execText.slice(0, 300));
 const mine = items.filter((r) => r.branch === 'สาขา สยาม');
 const br = JSON.stringify(line.digestMessages(mine, { today, open: mine, company: 'ร้านเดโม' }));
 check('branch group card lists its own POs', /PO-1/.test(br) && /PO-4/.test(br) && !/1\. สาขา/.test(br), br.slice(0, 300));
@@ -74,7 +79,27 @@ check('every LINE topic says what it shows, who it is for, and has a sample', al
     const [[c]] = await pool.query(`SELECT id FROM companies ORDER BY id LIMIT 1`);
     if (c) {
       const s = await alerts.settings(c.id);
-      check('new watchers start switched off for LINE (no surprise pushes)', s.grn.line === false && s.late.line === false && s.grn.grace_days === 1);
+      check('new watchers start switched off for LINE (no surprise pushes)', s.grn.line === false && s.grn.grace_days === 1);
+    }
+    // a real company whose purchase rows did not refresh last night: no chasing on old rows
+    const [ins] = await pool.query(`INSERT INTO companies (name, status, plan_tier, data_source) VALUES ('GRNTEST stale', 'active', 'starter', 'fmh')`);
+    const cid = ins.insertId;
+    try {
+      const fc = require('../lib/fmhCache');
+      await pool.query(`INSERT INTO fmh_report_cache (company_id, cache_key, data_json, row_count, synced_at) VALUES (?, 'purchase-analysis', ?, ?, NOW() - INTERVAL 3 DAY)`, [cid, JSON.stringify(rows), rows.length]).catch(async () => {
+        await fc.saveCache ? fc.saveCache(cid, 'purchase-analysis', null, rows) : null;
+      });
+      const r = await alerts.evaluate(cid, 'grn', today);
+      check('rows older than a day: findings kept for the widget but marked stale, with when', r.stale === true && /ยังไม่อัปเดต/.test(r.note) && r.findings.length > 0 && r.findings[0].as_of, JSON.stringify({ stale: r.stale, note: r.note, n: r.findings.length }));
+      await pool.query(`UPDATE fmh_report_cache SET synced_at = NOW() WHERE company_id = ?`, [cid]);
+      const r2 = await alerts.evaluate(cid, 'grn', today);
+      check('fresh rows: not stale', r2.stale === false && r2.findings.length > 0);
+      await alerts.saveSettings(cid, { grn: { line: true } });
+      await pool.query(`UPDATE fmh_report_cache SET synced_at = NOW() - INTERVAL 3 DAY WHERE company_id = ?`, [cid]);
+      const cur = await line.current(cid, { lineOnly: true });
+      check('LINE leaves out a stale topic and says why', !cur.items.some((x) => x.watcher === 'grn') && cur.notes.some((n) => /ยังไม่อัปเดต/.test(n)), JSON.stringify(cur.notes));
+    } finally {
+      await pool.query(`DELETE FROM companies WHERE id = ?`, [cid]);
     }
     await pool.end();
   }
