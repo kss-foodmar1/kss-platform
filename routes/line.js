@@ -14,6 +14,7 @@
 //   PUT    /api/line/companies/:id/bots/:bid            KSS only: { name, monthly_quota, active, channel_secret, access_token }
 //   DELETE /api/line/companies/:id/bots/:bid            KSS only: remove a special bot that has no groups
 //   GET    /api/line/shared                             KSS only: every bot and company against its quota, and who is near the ceiling
+//   PUT    /api/line/central                            KSS only: { name, monthly_quota, channel_secret, access_token } the central OA
 //   POST   /api/webhooks/line                           LINE → us, the central bot (HMAC-signed)
 //   POST   /api/webhooks/line/:key                      LINE → us, a special bot (HMAC-signed)
 const express = require('express');
@@ -47,7 +48,14 @@ const send = (fn) => wrap(async (req, res) => {
 const kssOnly = (req, res, next) => (isKss(req) ? next() : res.status(403).json({ error: 'เฉพาะทีม KSS' }));
 
 router.use(requireAuth);
-router.get('/shared', kssOnly, send(async (req, res) => res.json(await line.bots.overview())));
+const sharedView = async (req) => ({ ...(await line.bots.overview()), central: line.bots.publicBot(await line.bots.central(), baseUrl(req), { kss: true }) });
+router.get('/shared', kssOnly, send(async (req, res) => res.json(await sharedView(req))));
+// The central OA's keys and plan quota: KSS enters them here (encrypted), instead of Railway Variables.
+router.put('/central', kssOnly, send(async (req, res) => {
+  const b = req.body || {};
+  await line.bots.updateCentral({ name: b.name, monthly_quota: b.monthly_quota, channel_secret: b.channel_secret, access_token: b.access_token });
+  res.json(await sharedView(req));
+}));
 router.get('/companies/:id', companyAccess, send(async (req, res) => res.json(await viewOf(req))));
 router.put('/companies/:id', companyAccess, send(async (req, res) => {
   const { enabled, watch, summary } = req.body || {};
@@ -71,7 +79,7 @@ router.post('/companies/:id/codes', companyAccess, send(async (req, res) => {
   const bot = b.bot_id ? available.find((x) => x.id === intParam(b.bot_id)) : available[0];
   if (!bot) return res.status(404).json({ error: 'ไม่พบบอทนี้' });
   if (!bot.active) return res.status(409).json({ error: `บอท "${bot.name}" ถูกปิดอยู่` });
-  if (!line.bots.usable(bot)) return res.status(409).json({ error: line.bots.isCentral(bot) ? 'OA กลางของ KSS ยังไม่ได้ตั้งค่า (LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN ใน Railway Variables)' : `บอท "${bot.name}" ยังไม่ได้ใส่ Channel secret / Access token` });
+  if (!line.bots.usable(bot)) return res.status(409).json({ error: line.bots.isCentral(bot) ? 'OA กลางของ KSS ยังไม่ได้ตั้งค่า — ทีม KSS ใส่คีย์ได้ที่ Admin → LINE บอทและโควตา' : `บอท "${bot.name}" ยังไม่ได้ใส่ Channel secret / Access token` });
   await line.groups.createCode(req.companyId, bot.id, b.label);
   res.json(await viewOf(req));
 }));

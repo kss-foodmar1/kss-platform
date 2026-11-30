@@ -53,7 +53,7 @@ const text = (s) => JSON.stringify(s.body.messages);
   const lastReply = () => { const r = replies(); return r.length ? text(r[r.length - 1]) : ''; };
 
   // ---- the central bot ----
-  check('central bot has no keys in the DB (env only)', (await bots.central()).channel_secret_enc === null && !bots.centralReady());
+  check('central bot starts with no keys', (await bots.central()).channel_secret_enc === null && !(await bots.centralReady()));
   check('central webhook is 404 while its keys are not set', (await post(SECRET, [])) === 404);
   let err = null; try { await groups.createCode(A, central.id); await line.sendAlert(A); } catch (e) { err = e; }
   check('nothing can be sent while the central bot is unconfigured', err && /ผูกกลุ่ม/.test(err.message));
@@ -222,6 +222,27 @@ const text = (s) => JSON.stringify(s.body.messages);
   try { const o = await bots.overview(); junkOk = true; junkReady = o.bots.find((b) => b.name === 'junk-keys').ready; await line.publicView(A, 'http://x', { kss: true }); } catch (e) { junkOk = false; }
   check('undecryptable bot keys: pages still load, bot shown as not ready', junkOk && junkReady === false);
   await pool.query(`DELETE FROM line_bots WHERE name = 'junk-keys'`);
+
+  // ---- central OA set up in Admin (keys encrypted in the DB), Railway env only a fallback ----
+  {
+    const envS = process.env.LINE_CHANNEL_SECRET, envT = process.env.LINE_CHANNEL_ACCESS_TOKEN, envQ = process.env.LINE_MONTHLY_QUOTA;
+    process.env.LINE_MONTHLY_QUOTA = '777';
+    const c0 = await bots.central();
+    check('env keys and quota used while Admin has none', bots.keysOf(c0).secret === envS && bots.limitOf(c0) === 777 && bots.publicBot(c0, 'http://x', { kss: true }).key_source === 'env');
+    let e1 = null; try { await bots.updateCentral({ channel_secret: 'admin-secret-1' }); } catch (e) { e1 = e; }
+    check('central keys must come as a pair', e1 && /ทั้ง/.test(e1.message) && (await bots.central()).channel_secret_enc === null);
+    await bots.updateCentral({ channel_secret: 'admin-secret-1', access_token: 'admin-token-1234', monthly_quota: 5000 });
+    const c1 = await bots.central();
+    const pub = bots.publicBot(c1, 'http://x', { kss: true });
+    check('Admin keys and quota win over Railway env', bots.keysOf(c1).secret === 'admin-secret-1' && bots.limitOf(c1) === 5000 && pub.key_source === 'admin' && pub.quota_source === 'admin');
+    check('saved keys never come back, only the last 4', !JSON.stringify(pub).includes('admin-secret-1') && /1234/.test(pub.token_hint) && c1.access_token_enc !== 'admin-token-1234');
+    await bots.updateCentral({ channel_secret: '', access_token: '', monthly_quota: '' });
+    check('empty fields keep what is saved', bots.keysOf(await bots.central()).token === 'admin-token-1234' && bots.limitOf(await bots.central()) === 5000);
+    check('central webhook checks the Admin secret', (await post('admin-secret-1', [])) === 200 && (await post(envS, [])) === 401);
+    await pool.query(`UPDATE line_bots SET channel_secret_enc = NULL, access_token_enc = NULL, quota_set = 0, monthly_quota = 300 WHERE kind = 'central'`);
+    if (envQ === undefined) delete process.env.LINE_MONTHLY_QUOTA; else process.env.LINE_MONTHLY_QUOTA = envQ;
+    check('back to env after the Admin values are cleared', bots.keysOf(await bots.central()).token === envT);
+  }
 
   // cleanup
   alerts.evaluate = realEval; alerts.history = realHist;

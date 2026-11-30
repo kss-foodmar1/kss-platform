@@ -372,6 +372,8 @@ async function upgradeLineGroups() {
   // number of groups per company (lib/lineBots.js, lib/lineGroups.js). Idempotent: the central bot
   // row is created once; each old binding becomes a group row once (the unique key stops repeats).
   const crypto = require('crypto');
+  const [qs] = await pool.query(`SHOW COLUMNS FROM line_bots LIKE 'quota_set'`);
+  if (!qs.length) { await pool.query(`ALTER TABLE line_bots ADD COLUMN quota_set BOOLEAN NOT NULL DEFAULT FALSE`); console.log('  line_bots: added quota_set'); }
   let [[central]] = await pool.query(`SELECT id FROM line_bots WHERE kind = 'central' LIMIT 1`);
   if (!central) {
     const [r] = await pool.query(`INSERT INTO line_bots (kind, name, webhook_key, monthly_quota) VALUES ('central', 'KSS (OA กลาง)', ?, 300)`, [crypto.randomBytes(18).toString('hex')]);

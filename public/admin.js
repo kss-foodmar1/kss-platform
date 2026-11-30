@@ -1544,7 +1544,7 @@ function lineBotAdminHtml(v) {
       <td><input type="text" readonly class="line-webhook" value="${esc(b.webhook_url)}" aria-label="Webhook URL ของ ${esc(b.name)}"></td>
       <td>${b.kind === 'special' ? `<button type="button" class="btn small ghost bot-edit">แก้ไข</button>` : ''}</td>
     </tr>
-    ${b.kind === 'central' ? `<tr><td colspan="5" class="muted">${b.has_secret && b.has_token ? 'ตั้งค่าแล้วใน Railway Variables' : '<b>ยังไม่ได้ตั้งค่า</b> — ใส่ LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN และ LINE_MONTHLY_QUOTA ใน Railway Variables แล้วตั้ง Webhook URL ข้างบนใน LINE Developers'}${b.last_event_at ? ` · Webhook ล่าสุด ${esc(fmtDateTime(b.last_event_at))}: ${esc(b.last_event_note)}` : ''}</td></tr>` : `<tr class="bot-edit-row" hidden><td colspan="5">
+    ${b.kind === 'central' ? `<tr><td colspan="5" class="muted">${b.has_secret && b.has_token ? `ตั้งค่าแล้ว${b.key_source === 'env' ? ' (จาก Railway Variables)' : ''}` : '<b>ยังไม่ได้ตั้งค่า</b>'} · ใส่หรือเปลี่ยนคีย์ของ OA กลางได้ที่เมนู "LINE บอทและโควตา"${b.last_event_at ? ` · Webhook ล่าสุด ${esc(fmtDateTime(b.last_event_at))}: ${esc(b.last_event_note)}` : ''}</td></tr>` : `<tr class="bot-edit-row" hidden><td colspan="5">
       <div class="bot-edit-form" data-bid="${b.id}">
         <label class="field-label">ชื่อบอท</label><input type="text" class="be-name" value="${esc(b.name)}" maxlength="80">
         <label class="field-label">โควตาข้อความต่อเดือน (ตามแพ็กเกจ LINE OA ของบอทนี้)</label><input type="number" min="1" class="be-quota" value="${esc(b.monthly_quota)}">
@@ -1744,6 +1744,25 @@ async function renderLinePanel(container, companyId, flash = '') {
   });
 }
 
+// The central OA's settings: keys write-only (only "ends in ...." comes back), plan quota, webhook to give LINE.
+function centralFormHtml(c) {
+  if (!c) return '';
+  const src = (s) => (s === 'env' ? ' <span class="muted">(ตอนนี้ใช้ค่าจาก Railway Variables — ใส่ที่นี่แล้วจะใช้ค่านี้แทน)</span>' : '');
+  return `<section class="admin-card"><h2>ตั้งค่า OA กลางของ KSS</h2>
+    <p class="helper-text">OA เดียวที่ทุกบริษัทใช้ร่วมกัน สร้างใน LINE Developers (Provider ของ KSS → Messaging API) แล้วนำคีย์มาใส่ที่นี่ คีย์ถูกเข้ารหัสเก็บไว้และแสดงกลับเฉพาะ 4 ตัวท้าย</p>
+    <form class="bot-edit-form central-form">
+      <label class="field-label" for="cf-name">ชื่อที่แสดงใน Admin</label><input id="cf-name" type="text" class="cf-name" maxlength="80" value="${esc(c.name)}">
+      <label class="field-label" for="cf-quota">โควตาข้อความต่อเดือนของแพ็กเกจ OA${src(c.quota_source)}</label><input id="cf-quota" type="number" min="1" class="cf-quota" value="${esc(c.monthly_quota)}">
+      <span class="helper-text">ดูได้ใน LINE Official Account Manager → แพ็กเกจ ระบบหยุดส่งทุกอย่างเมื่อถึงตัวเลขนี้ และเตือนที่ 80% / 95%</span>
+      <label class="field-label" for="cf-secret">Channel secret ${c.has_secret ? `<span class="muted">(บันทึกแล้ว ${esc(c.secret_hint)})</span>` : ''}${src(c.key_source)}</label><input id="cf-secret" type="password" class="cf-secret" autocomplete="off" placeholder="${c.has_secret ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'จาก LINE Developers → Basic settings'}">
+      <label class="field-label" for="cf-token">Channel access token (long-lived) ${c.has_token ? `<span class="muted">(บันทึกแล้ว ${esc(c.token_hint)})</span>` : ''}</label><input id="cf-token" type="password" class="cf-token" autocomplete="off" placeholder="${c.has_token ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'จาก LINE Developers → Messaging API'}">
+      <label class="field-label" for="cf-webhook">Webhook URL (ใส่ใน LINE Developers → Messaging API → Webhook แล้วเปิด Use webhook)</label>
+      <div class="line-add-row"><input id="cf-webhook" type="text" readonly class="cf-webhook" value="${esc(c.webhook_url)}"><button type="button" class="btn small ghost cf-copy">คัดลอก</button></div>
+      ${c.last_event_at ? `<p class="helper-text">Webhook ล่าสุด ${esc(fmtDateTime(c.last_event_at))}: ${esc(c.last_event_note)}</p>` : '<p class="helper-text">ยังไม่เคยได้รับ Webhook จาก LINE</p>'}
+      <div class="btn-row"><button type="submit" class="btn small primary">บันทึก OA กลาง</button></div>
+    </form></section>`;
+}
+
 // KSS-wide: every bot and every company against its quota, what to raise before it bites.
 async function renderLineOverview(main) {
   main.innerHTML = '<h1 class="admin-h1">LINE บอทและโควตา</h1><div class="line-overview"><p class="muted">กำลังโหลด…</p></div>';
@@ -1752,7 +1771,9 @@ async function renderLineOverview(main) {
   try { o = await api('/api/line/shared'); } catch (err) { box.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`; return; }
   const chip = (lvl) => (lvl === 'ok' ? '' : `<span class="line-chip lvl-${esc(lvl)}">${LINE_LEVEL_TEXT[lvl]}</span>`);
   box.innerHTML = `
-    ${o.central_configured ? '' : '<div class="warn-msg" role="status"><b>OA กลางยังไม่ได้ตั้งค่า</b> — ใส่ LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN, LINE_MONTHLY_QUOTA ใน Railway Variables แล้วตั้ง Webhook {PUBLIC_BASE_URL}/api/webhooks/line ใน LINE Developers</div>'}
+    <div class="line-msg" role="status" aria-live="polite"></div>
+    ${o.central_configured ? '' : '<div class="warn-msg" role="status"><b>OA กลางยังไม่ได้ตั้งค่า</b> — ใส่ Channel secret และ Channel access token ในฟอร์มด้านล่าง แล้วนำ Webhook URL ไปใส่ใน LINE Developers</div>'}
+    ${centralFormHtml(o.central)}
     ${o.warnings.length ? `<div class="${o.warnings.some((w) => w.level === 'full') ? 'error-msg' : 'warn-msg'}" role="alert"><b>ต้องดูแล ${o.warnings.length} รายการ</b><ul>${o.warnings.map((w) => `<li>${w.type === 'bot' ? 'บอท' : 'บริษัท'} ${esc(w.name)} — ${LINE_LEVEL_TEXT[w.level]} (${nTh(w.used)} / ${nTh(w.limit)})</li>`).join('')}</ul></div>` : '<p class="helper-text">เดือน ' + esc(o.month) + ': ไม่มีบอทหรือบริษัทไหนใกล้เพดานโควตา</p>'}
     <section class="admin-card"><h2>บอท (โควตาตามแพ็กเกจ LINE OA ของแต่ละบอท)</h2>
       <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
@@ -1765,6 +1786,23 @@ async function renderLineOverview(main) {
         <td><button type="button" class="btn small ghost lo-open">เปิด</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="helper-text">ยังไม่มีบริษัทที่ผูกกลุ่ม LINE</p>'}
       <p class="helper-text">เปิดบริษัทเพื่อปรับเพดานข้อความของบริษัทนั้น (แท็บ LINE) · ตัวเลขนี้ใช้ออกใบแจ้งหนี้ค่าข้อความได้</p>
     </section>`;
+  const msg = (html) => { box.querySelector('.line-msg').innerHTML = html; };
+  const f = box.querySelector('.central-form');
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
+    try {
+      await api('/api/line/central', { method: 'PUT', body: JSON.stringify({ name: f.querySelector('.cf-name').value, monthly_quota: f.querySelector('.cf-quota').value, channel_secret: f.querySelector('.cf-secret').value, access_token: f.querySelector('.cf-token').value }) });
+      await renderLineOverview(main);
+      main.querySelector('.line-msg').innerHTML = '<div class="ok-msg">บันทึก OA กลางแล้ว — ถ้าเพิ่งใส่คีย์ ให้กด Verify ที่ Webhook ใน LINE Developers</div>';
+    } catch (err) { btn.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
+  });
+  const copy = f.querySelector('.cf-copy');
+  copy.addEventListener('click', async () => {
+    const inp = f.querySelector('.cf-webhook');
+    try { await navigator.clipboard.writeText(inp.value); copy.textContent = 'คัดลอกแล้ว'; } catch (e) { inp.select(); copy.textContent = 'กด Ctrl+C เพื่อคัดลอก'; }
+    setTimeout(() => { copy.textContent = 'คัดลอก'; }, 2500);
+  });
   box.querySelectorAll('.lo-open').forEach((b) => b.addEventListener('click', () => { adminState.selected = { type: 'company', id: Number(b.closest('tr').dataset.id), tab: 'line' }; renderAdminMain(); }));
 }
 
