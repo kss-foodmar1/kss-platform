@@ -76,7 +76,7 @@ const mock = http.createServer((req, res) => {
   check('digest pushed to the group as one flex message', a1.sent && a1.count >= 7 && p.url === '/v2/bot/message/push' && p.body.to === 'Gexec1' && p.body.messages.length === 1 && p.body.messages[0].type === 'flex', JSON.stringify(a1));
   check('digest carries all three findings and the dashboard button', /สิ่งที่ควรดูวันนี้/.test(flexStr) && flexStr.includes('สาขา บางนา') && flexStr.includes('กุ้งขาว') && flexStr.includes('https://app.test/'));
   check('digest leaves out what is normal or below the baht floor', !flexStr.includes('สาขา สยาม:') && !flexStr.includes('มะนาว'));
-  check('stale PO / SO are summarised (count, value, oldest) with the oldest few', /PO ค้างไม่ปิด: \d+ ใบ · ฿[\d,]+ · เก่าสุด \d+ วัน/.test(flexStr) && /SO ครัวกลางค้างไม่ปิด: 3 ใบ/.test(flexStr) && /และอีก \d+ ใบใน Dashboard/.test(flexStr));
+  check('stale PO / SO are summarised (count, value, oldest) with the oldest few', /PO รับของแล้ว ยังไม่ปิด: \d+ ใบ · ฿[\d,]+ · เก่าสุด \d+ วัน/.test(flexStr) && /SO ครัวกลางค้างไม่ปิด: 3 ใบ/.test(flexStr) && /และอีก \d+ ใบใน Dashboard/.test(flexStr));
   const n = sent.length;
   const a2 = await line.sendAlert(id, { base: 'https://app.test' });
   await bots.updateSpecial(id, bot.id, { monthly_quota: 10 });
@@ -101,7 +101,7 @@ const mock = http.createServer((req, res) => {
   const p4 = JSON.stringify(sent[sent.length - 1].body.messages[0]);
   check('a watcher switched off for LINE is left out', a4.sent && p4.includes('บางนา') && !p4.includes('กุ้งขาว'), p4.slice(0, 300));
   const v2 = await line.publicView(id, 'https://x.test');
-  check('Admin view lists watchers with their LINE switch', v2.watchers.length === 4 && v2.watchers.find((w) => w.key === 'price').line === false && v2.watchers.find((w) => w.key === 'ck').line === true);
+  check('Admin view lists watchers with their LINE switch', v2.watchers.length === 6 && v2.watchers.every((w) => w.about && w.about.sees) && v2.watchers.find((w) => w.key === 'price').line === false && v2.watchers.find((w) => w.key === 'ck').line === true);
   await alerts.saveSettings(id, { price: { line: true } });
   // ---- daily summary picks ----
   const sm = require('../lib/lineSummary');

@@ -28,8 +28,10 @@ const check = (n, c, x = '') => { c ? pass++ : fail++; console.log(`${c ? 'PASS'
   check('ck: only Bangna, with an estimated baht impact', c.findings.length === 1 && c.findings[0].branch === 'สาขา บางนา' && c.findings[0].impact > 0, JSON.stringify(c.findings));
 
   const po = await a.evaluate(id, 'po');
-  const lost = po.findings.find((f) => /ยังไม่บันทึกรับของ \(GRN\)/.test(f.detail));
-  check('po: the PO never received (no GRN) is found, counted from its delivery date', lost && lost.age_days >= 7, JSON.stringify(lost));
+  // Not received is the branch's job: it moved to the grn watcher; po keeps "received, not closed".
+  check('po: a PO never received (no GRN) is no longer on the closing list', !po.findings.some((f) => /ยังไม่บันทึกรับของ/.test(f.detail)), JSON.stringify(po.findings.map((f) => f.detail)));
+  const g = await a.evaluate(id, 'grn');
+  check('grn: the PO never received is on the branch list instead', g.findings.length >= 1 && g.findings.every((f) => f.branch && f.age_days >= 1), JSON.stringify(g.findings));
   check('po: received but never closed are found too', po.findings.some((f) => /รับของแล้ว ยังไม่ปิด PO/.test(f.detail)));
   check('po: nothing younger than 7 days', po.findings.every((f) => f.age_days >= 7));
   const so = await a.evaluate(id, 'so');

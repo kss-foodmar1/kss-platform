@@ -1500,6 +1500,41 @@ function lineQuotaHtml(v) {
   return `${banners}<div class="line-quota">${bars}<p class="helper-text">ส่งเข้ากลุ่ม 1 ครั้ง นับเท่าจำนวนคนในกลุ่ม (กลุ่ม 10 คน = 10 ข้อความ) · ข้อความที่ตอบเมื่อมีคนพิมพ์ "สถานะ" ไม่นับโควตา</p></div>`;
 }
 
+// What ticking a LINE topic puts in a group: one line on what it shows, who it is for, and a
+// "ดูตัวอย่าง" that draws a made-up card the way LINE shows it.
+const LINE_SEV_COLOR = { วิกฤต: 'crit', สูง: 'high', กลาง: 'mid' };
+function linePreviewRows(rows, rank) {
+  return rows.map((r, k) => `<div class="lp-row"><span class="lp-bar sev-${LINE_SEV_COLOR[r.severity] || 'mid'}" aria-hidden="true"></span>
+    <div class="lp-main"><div class="lp-top"><b>${rank ? `${k + 1}. ${esc(r.branch)}` : esc(r.head)}</b><b class="lp-amt sev-t-${LINE_SEV_COLOR[r.severity] || 'mid'}">${rank ? `${r.count} ใบ` : '฿' + nTh(r.baht)}</b></div>
+    <div class="lp-meta">${rank ? `ค้างนานสุด ${r.oldest} วัน · ฿${nTh(r.baht)}` : esc(r.meta)} <span class="lp-sev">· ${esc(r.severity)}</span></div></div></div>`).join('');
+}
+function linePreviewCard(name, rows, rank, caption, unit = 'เรื่อง') {
+  const total = rank ? rows.reduce((t, r) => t + r.count, 0) : rows.length;
+  return `<figure class="lp-card"><figcaption class="lp-cap">${esc(caption)}</figcaption>
+    <div class="lp-head"><b>${esc(name)}</b><span class="lp-chip">${total} ${rank ? 'ใบ' : unit}</span></div>
+    <div class="lp-body">${linePreviewRows(rows, rank)}</div></figure>`;
+}
+function lineTopicAbout(w, idSuffix) {
+  const a = w.about;
+  if (!a) return '';
+  const id = `lp-${w.key}-${idSuffix}`;
+  const unit = ['grn', 'late', 'po', 'so'].includes(w.key) ? 'ใบ' : 'เรื่อง';
+  const cards = a.sample_rank
+    ? linePreviewCard(w.name, a.sample_rank, true, 'กลุ่มที่มีหลายสาขา (เช่น ผู้บริหาร) เห็นแบบนี้') + linePreviewCard(w.name, a.sample, false, 'กลุ่มที่จำกัดสาขาเห็นเฉพาะใบของสาขาตัวเอง', unit)
+    : linePreviewCard(w.name, a.sample, false, 'ตัวอย่างการ์ดในกลุ่ม LINE', unit);
+  return `<div class="lt-about"><p class="lt-sees">${esc(a.sees)}</p><p class="lt-who">เหมาะกับ: ${esc(a.who)}</p>
+    <button type="button" class="lt-preview-btn" aria-expanded="false" aria-controls="${id}">ดูตัวอย่าง</button>
+    <div class="lt-preview" id="${id}" hidden>${cards}<p class="helper-text">ข้อมูลในตัวอย่างเป็นข้อมูลสมมติ ตัวเลขจริงมาจากข้อมูล FMH ของบริษัทนี้</p></div></div>`;
+}
+function wirePreviews(root) {
+  root.querySelectorAll('.lt-preview-btn').forEach((b) => b.addEventListener('click', () => {
+    const box = root.querySelector(`#${b.getAttribute('aria-controls')}`);
+    box.hidden = !box.hidden;
+    b.setAttribute('aria-expanded', String(!box.hidden));
+    b.textContent = box.hidden ? 'ดูตัวอย่าง' : 'ซ่อนตัวอย่าง';
+  }));
+}
+
 function lineGroupHtml(g, v) {
   const opts = [...new Set([...(v.branch_options || []), ...(g.branches || [])])];
   const scopeSome = !!(g.branches && g.branches.length);
@@ -1515,7 +1550,7 @@ function lineGroupHtml(g, v) {
     <label class="check-row"><input type="checkbox" class="lg-enabled" ${g.enabled ? 'checked' : ''}> ส่งแจ้งเตือนเข้ากลุ่มนี้</label>
     <fieldset class="line-watchers">
       <legend>กลุ่มนี้รับเรื่อง</legend>
-      <div class="lg-watchers">${(v.watchers || []).map((w) => `<label class="check-row"><input type="checkbox" class="lg-w" value="${esc(w.key)}" ${watchAll || g.watchers.includes(w.key) ? 'checked' : ''}> ${esc(w.name)}</label>`).join('')}</div>
+      <div class="lg-watchers">${(v.watchers || []).map((w) => `<div class="lt-item"><label class="check-row"><input type="checkbox" class="lg-w" value="${esc(w.key)}" ${watchAll || g.watchers.includes(w.key) ? 'checked' : ''}> <span>${esc(w.name)}${w.line ? '' : ' <span class="muted">(ปิดทั้งบริษัทอยู่ — เปิดได้ที่ "ตั้งค่าทั้งบริษัท")</span>'}</span></label>${lineTopicAbout(w, 'g' + g.id)}</div>`).join('')}</div>
       <label class="w-num">รับตั้งแต่ระดับ
         <select class="lg-sev" aria-label="ระดับความรุนแรงขั้นต่ำ">${LINE_SEVS.map((s) => `<option value="${s}"${g.min_severity === s ? ' selected' : ''}>${s === 'กลาง' ? 'ทุกระดับ (กลางขึ้นไป)' : s === 'สูง' ? 'สูงขึ้นไป' : 'วิกฤตเท่านั้น'}</option>`).join('')}</select>
       </label>
@@ -1621,6 +1656,8 @@ async function renderLinePanel(container, companyId, flash = '') {
             ${'threshold' in w.defaults ? `<label class="w-num">แพงขึ้นเกิน <input type="number" min="0" step="1" class="w-threshold" value="${esc(w.threshold)}"> %</label>` : ''}
             ${'min_impact' in w.defaults ? `<label class="w-num">และจ่ายเกินอย่างน้อย ฿<input type="number" min="0" step="50" class="w-min" value="${esc(w.min_impact)}"></label>` : ''}
             ${'days' in w.defaults ? `<label class="w-num">ค้างเกิน <input type="number" min="1" step="1" class="w-days" value="${esc(w.days)}"> วัน</label>` : ''}
+            ${'grace_days' in w.defaults ? `<label class="w-num">ถ้าไม่มีใบส่งของ (DO) ให้เผื่อหลังวันนัดส่ง <input type="number" min="0" max="7" step="1" class="w-grace" value="${esc(w.grace_days)}"> วัน</label>` : ''}
+            ${lineTopicAbout(w, 'c')}
           </div>`).join('')}
         <p class="helper-text">เกณฑ์ชุดเดียวกันใช้กับ widget ตัวเตือนบน Dashboard ตัวเลขในการ์ด LINE จึงตรงกับหน้าจอ ตัวเตือนที่ปิดตรงนี้จะไม่ส่งเข้ากลุ่มไหนเลย</p>
       </fieldset>
@@ -1658,6 +1695,7 @@ async function renderLinePanel(container, companyId, flash = '') {
   };
   const act = (btn, fn) => { if (btn) btn.addEventListener('click', async () => { btn.disabled = true; try { await fn(); } catch (err) { fail(err); } btn.disabled = false; }); };
 
+  wirePreviews(container);
   // Company-wide settings.
   container.querySelector('.line-company-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1672,6 +1710,8 @@ async function renderLinePanel(container, companyId, flash = '') {
           if (t) o.threshold = Number(t.value);
           if (m) o.min_impact = Number(m.value);
           if (d) o.days = Number(d.value);
+          const gr = row.querySelector('.w-grace');
+          if (gr) o.grace_days = Number(gr.value);
           return [row.dataset.k, o];
         })),
       });
