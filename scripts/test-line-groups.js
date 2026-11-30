@@ -216,6 +216,13 @@ const text = (s) => JSON.stringify(s.body.messages);
   const v = await line.publicView(A, 'https://x.test', { kss: false });
   check('view: groups with their settings and use, open codes, bots by name, quota per bot', v.groups.length >= 4 && v.groups.find((g) => g.id === g2).branches.join() === 'สาขา บางนา' && v.groups.every((g) => typeof g.used === 'number') && Array.isArray(v.codes) && v.quota.bots.length >= 1 && !JSON.stringify(v).includes(TOKEN));
 
+  // a bot whose keys cannot be decrypted is "not ready", and the pages still load
+  await pool.query(`INSERT INTO line_bots (kind, company_id, name, channel_secret_enc, access_token_enc, webhook_key, monthly_quota) VALUES ('special', ?, 'junk-keys', 'x', 'x', 'junkkey-test', 300)`, [A]);
+  let junkOk = false, junkReady = true;
+  try { const o = await bots.overview(); junkOk = true; junkReady = o.bots.find((b) => b.name === 'junk-keys').ready; await line.publicView(A, 'http://x', { kss: true }); } catch (e) { junkOk = false; }
+  check('undecryptable bot keys: pages still load, bot shown as not ready', junkOk && junkReady === false);
+  await pool.query(`DELETE FROM line_bots WHERE name = 'junk-keys'`);
+
   // cleanup
   alerts.evaluate = realEval; alerts.history = realHist;
   for (const id of [A, B]) {
