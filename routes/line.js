@@ -1,14 +1,21 @@
-// LINE bot settings (KSS staff, or the company's own admin) and the public
-// webhook LINE calls.
+// LINE bot settings (KSS staff, or the company's own admin) and the public webhooks LINE calls.
+// KSS owns every bot; a company only ties its groups to one and chooses what each group receives.
 //
-//   GET    /api/line/companies/:id            settings (secrets never returned)
-//   PUT    /api/line/companies/:id            { channel_secret, access_token, enabled, watch: { price: { line, threshold, min_impact }, ck: { line } } }
-//   POST   /api/line/companies/:id/test       plain test message to the bound group
-//   POST   /api/line/companies/:id/send       { force } send the branch alert now
-//   DELETE /api/line/companies/:id/group      unbind the group
-//   GET    /api/line/shared                   KSS's shared OA: plan vs. each company's use (superadmin)
-//   POST   /api/webhooks/line/:key            LINE → us, a company's own OA (HMAC-signed)
-//   POST   /api/webhooks/line                 LINE → us, KSS's shared OA (HMAC-signed)
+//   GET    /api/line/companies/:id                      settings: groups, open codes, bots, quota (secrets never returned)
+//   PUT    /api/line/companies/:id                      { enabled, watch: { price: { line, threshold, min_impact }, … }, summary: [keys] }
+//   POST   /api/line/companies/:id/codes                { bot_id?, label? } a one-use code to tie one more group
+//   DELETE /api/line/companies/:id/codes/:code          cancel an unused code
+//   PUT    /api/line/companies/:id/groups/:gid          { label, enabled, watchers, branches, min_severity, numbers }
+//   DELETE /api/line/companies/:id/groups/:gid          unbind the group
+//   POST   /api/line/companies/:id/groups/:gid/test     plain test message to one group
+//   POST   /api/line/companies/:id/test                 …to every group
+//   POST   /api/line/companies/:id/send                 { force } send what is new to every group now
+//   POST   /api/line/companies/:id/bots                 KSS only: { name, channel_secret, access_token, monthly_quota } a special bot
+//   PUT    /api/line/companies/:id/bots/:bid            KSS only: { name, monthly_quota, active, channel_secret, access_token }
+//   DELETE /api/line/companies/:id/bots/:bid            KSS only: remove a special bot that has no groups
+//   GET    /api/line/shared                             KSS only: every bot and company against its quota, and who is near the ceiling
+//   POST   /api/webhooks/line                           LINE → us, the central bot (HMAC-signed)
+//   POST   /api/webhooks/line/:key                      LINE → us, a special bot (HMAC-signed)
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const { wrap } = require('../lib/access');
@@ -21,6 +28,7 @@ function baseUrl(req) {
   const proto = (req.get('x-forwarded-proto') || req.protocol).split(',')[0];
   return `${proto}://${req.get('host')}`;
 }
+const isKss = (req) => req.user.role === 'kss_superadmin';
 async function companyAccess(req, res, next) {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) return res.status(404).json({ error: 'ไม่พบบริษัทนี้' });
@@ -31,34 +39,58 @@ async function companyAccess(req, res, next) {
   req.companyId = id;
   next();
 }
-const viewOf = async (req) => ({ ...(await line.publicView(req.companyId, baseUrl(req))), is_kss: req.user.role === 'kss_superadmin' });
+const intParam = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; };
+const viewOf = async (req) => ({ ...(await line.publicView(req.companyId, baseUrl(req), { kss: isKss(req) })), is_kss: isKss(req) });
 const send = (fn) => wrap(async (req, res) => {
   try { await fn(req, res); } catch (err) { if (err.status) return res.status(err.status).json({ error: err.message }); throw err; }
 });
+const kssOnly = (req, res, next) => (isKss(req) ? next() : res.status(403).json({ error: 'เฉพาะทีม KSS' }));
 
 router.use(requireAuth);
-router.get('/shared', send(async (req, res) => {
-  if (req.user.role !== 'kss_superadmin') return res.status(403).json({ error: 'เฉพาะทีม KSS' });
-  res.json(await line.sharedUsage());
-}));
+router.get('/shared', kssOnly, send(async (req, res) => res.json(await line.bots.overview())));
 router.get('/companies/:id', companyAccess, send(async (req, res) => res.json(await viewOf(req))));
 router.put('/companies/:id', companyAccess, send(async (req, res) => {
-  const { channel_secret, access_token, enabled, watch, summary, mode } = req.body || {};
-  if (mode !== undefined && req.user.role !== 'kss_superadmin') return res.status(403).json({ error: 'เฉพาะทีม KSS เปลี่ยนโหมด LINE ได้' });
-  if (mode !== undefined) await line.setMode(req.companyId, mode);
-  await line.save(req.companyId, { channel_secret, access_token, enabled: typeof enabled === 'boolean' ? enabled : undefined });
+  const { enabled, watch, summary } = req.body || {};
+  await line.save(req.companyId, { enabled: typeof enabled === 'boolean' ? enabled : undefined });
+  // How many messages this company may use on the shared OA each month: KSS decides, the company only sees it.
+  if (req.body && req.body.monthly_quota !== undefined) {
+    if (!isKss(req)) return res.status(403).json({ error: 'เฉพาะทีม KSS ปรับโควตาได้' });
+    const q = Number(req.body.monthly_quota);
+    if (!Number.isInteger(q) || q < 1 || q > 10000000) return res.status(400).json({ error: 'โควตาต่อเดือนต้องเป็นจำนวนเต็มบวก' });
+    await pool.query(`UPDATE company_line SET monthly_quota = ? WHERE company_id = ?`, [q, req.companyId]);
+  }
   if (watch && typeof watch === 'object') await require('../lib/alerts').saveSettings(req.companyId, watch);
   if (Array.isArray(summary)) await require('../lib/lineSummary').save(req.companyId, summary);
   res.json(await viewOf(req));
 }));
+
+// Groups and the codes that tie them.
+router.post('/companies/:id/codes', companyAccess, send(async (req, res) => {
+  const b = req.body || {};
+  const available = await line.bots.botsFor(req.companyId);
+  const bot = b.bot_id ? available.find((x) => x.id === intParam(b.bot_id)) : available[0];
+  if (!bot) return res.status(404).json({ error: 'ไม่พบบอทนี้' });
+  if (!bot.active) return res.status(409).json({ error: `บอท "${bot.name}" ถูกปิดอยู่` });
+  if (!line.bots.usable(bot)) return res.status(409).json({ error: line.bots.isCentral(bot) ? 'OA กลางของ KSS ยังไม่ได้ตั้งค่า (LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN ใน Railway Variables)' : `บอท "${bot.name}" ยังไม่ได้ใส่ Channel secret / Access token` });
+  await line.groups.createCode(req.companyId, bot.id, b.label);
+  res.json(await viewOf(req));
+}));
+router.delete('/companies/:id/codes/:code', companyAccess, send(async (req, res) => { await line.groups.revokeCode(req.companyId, req.params.code); res.json(await viewOf(req)); }));
+router.put('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.updateGroup(req.companyId, intParam(req.params.gid), req.body || {}); res.json(await viewOf(req)); }));
+router.delete('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.removeGroup(req.companyId, intParam(req.params.gid)); res.json(await viewOf(req)); }));
+router.post('/companies/:id/groups/:gid/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId, intParam(req.params.gid)); res.json({ ok: true }); }));
 router.post('/companies/:id/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId); res.json({ ok: true }); }));
 router.post('/companies/:id/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: !!(req.body && req.body.force), base: baseUrl(req) }))));
-router.delete('/companies/:id/group', companyAccess, send(async (req, res) => { await line.unbindGroup(req.companyId); res.json(await viewOf(req)); }));
+
+// Special bots: KSS opens the OA, so only KSS adds or changes one.
+router.post('/companies/:id/bots', companyAccess, kssOnly, send(async (req, res) => { await line.bots.addSpecial(req.companyId, req.body || {}); res.json(await viewOf(req)); }));
+router.put('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (req, res) => { await line.bots.updateSpecial(req.companyId, intParam(req.params.bid), req.body || {}); res.json(await viewOf(req)); }));
+router.delete('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (req, res) => { await line.bots.removeSpecial(req.companyId, intParam(req.params.bid)); res.json(await viewOf(req)); }));
 
 // Mounted before the Omise webhook router, without auth: LINE signs the body.
 const webhookRouter = express.Router();
 webhookRouter.post('/', wrap(async (req, res) => {
-  const code = await line.handleSharedWebhook(req.rawBody, req.get('x-line-signature'), req.body);
+  const code = await line.handleCentralWebhook(req.rawBody, req.get('x-line-signature'), req.body);
   res.status(code).json({ ok: code === 200 });
 }));
 webhookRouter.post('/:key', wrap(async (req, res) => {

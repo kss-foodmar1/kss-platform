@@ -367,6 +367,52 @@ async function upgradeLineSummary() {
   }
 }
 
+async function upgradeLineGroups() {
+  // LINE moved from "one company = one OA = one group" to a registry of KSS-owned bots and any
+  // number of groups per company (lib/lineBots.js, lib/lineGroups.js). Idempotent: the central bot
+  // row is created once; each old binding becomes a group row once (the unique key stops repeats).
+  const crypto = require('crypto');
+  let [[central]] = await pool.query(`SELECT id FROM line_bots WHERE kind = 'central' LIMIT 1`);
+  if (!central) {
+    const [r] = await pool.query(`INSERT INTO line_bots (kind, name, webhook_key, monthly_quota) VALUES ('central', 'KSS (OA กลาง)', ?, 300)`, [crypto.randomBytes(18).toString('hex')]);
+    central = { id: r.insertId };
+    console.log('  line_bots: created the central bot row');
+  }
+  const month = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 7);
+  const [old] = await pool.query(`SELECT * FROM company_line WHERE mode = 'own' AND channel_secret_enc IS NOT NULL AND access_token_enc IS NOT NULL OR group_id IS NOT NULL`);
+  let moved = 0;
+  for (const r of old) {
+    let botId = central.id;
+    if (r.mode !== 'shared') {
+      // The company's own OA: its keys and its webhook address move to a bot KSS now owns.
+      const [[b]] = await pool.query(`SELECT id FROM line_bots WHERE webhook_key = ?`, [r.webhook_key]);
+      if (b) botId = b.id;
+      else if (r.channel_secret_enc && r.access_token_enc) {
+        const [ins] = await pool.query(
+          `INSERT INTO line_bots (kind, company_id, name, channel_secret_enc, access_token_enc, webhook_key, monthly_quota) VALUES ('special', ?, 'OA ของบริษัท (ย้ายจากระบบเดิม)', ?, ?, ?, ?)`,
+          [r.company_id, r.channel_secret_enc, r.access_token_enc, r.webhook_key, r.monthly_quota || 300]);
+        botId = ins.insertId;
+      } else continue;
+    }
+    if (!r.group_id) continue;
+    const [g] = await pool.query(
+      `INSERT IGNORE INTO line_groups (company_id, bot_id, group_id, label, members, summary_day, last_sent_at) VALUES (?, ?, ?, 'กลุ่มผู้บริหาร', ?, ?, ?)`,
+      [r.company_id, botId, r.group_id, r.members || null, r.summary_day || null, r.last_sent_at || null]);
+    if (!g.affectedRows) continue;
+    moved++;
+    // What the old group had already been told, and this month's count, carry over.
+    await pool.query(
+      `INSERT IGNORE INTO line_group_sent (line_group_id, watcher, finding_key, sig, sent_on)
+       SELECT ?, watcher, finding_key, sent_sig, DATE_FORMAT(COALESCE(sent_at, NOW()), '%Y-%m-%d') FROM alert_events WHERE company_id = ? AND sent_sig IS NOT NULL`,
+      [g.insertId, r.company_id]);
+    let used = 0;
+    if (r.mode === 'shared') { const [[u]] = await pool.query(`SELECT messages FROM line_usage WHERE month = ? AND company_id = ?`, [month, r.company_id]); used = u ? u.messages : 0; }
+    else if (r.quota_month === month) used = r.quota_used || 0;
+    if (used) await pool.query(`INSERT IGNORE INTO line_usage_group (month, line_group_id, bot_id, company_id, messages) VALUES (?, ?, ?, ?, ?)`, [month, g.insertId, botId, r.company_id, used]);
+  }
+  if (moved) console.log(`  line_groups: moved ${moved} existing group(s) to the new tables`);
+}
+
 async function upgradeHomeBranch() {
   // A branch manager's own branch: their dashboards open filtered to it.
   if (!(await columnInfo('users', 'home_branch'))) {
@@ -435,6 +481,7 @@ async function main() {
   await upgradeHomeBranch();
   await upgradeLineQuota();
   await upgradeLineSummary();
+  await upgradeLineGroups();
   await upgradeSupportKinds();
   await upgradeMarketing();
   // First run with the saved-data fallback: every cache that has rows today

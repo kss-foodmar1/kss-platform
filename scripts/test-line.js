@@ -1,6 +1,8 @@
-// LINE bot (lib/line.js) against a local mock of the LINE API: signature check,
-// group binding, ignoring other groups, the "สถานะ" reply, de-duplicated alert,
-// and secrets never leaving the server in clear text. Needs the DB in the env.
+// LINE digest and bot behaviour (lib/line.js) against a local mock of the LINE API, through ONE
+// special bot and ONE group: signature check, binding by code, ignoring other groups, the "สถานะ"
+// reply, the digest and its de-duplication, quota counting, the daily-number picks, and secrets
+// never leaving the server in clear text. Several groups / the central bot: test-line-groups.js.
+// Needs the DB in the env.
 const http = require('http');
 const crypto = require('crypto');
 const pool = require('../db/pool');
@@ -20,57 +22,71 @@ const mock = http.createServer((req, res) => {
   if (!demo) { console.log('no demo company — skipped'); process.exit(0); }
   const id = demo.id;
   await pool.query(`DELETE FROM company_line WHERE company_id = ?`, [id]);
+  await pool.query(`DELETE FROM line_bots WHERE company_id = ?`, [id]); // its groups, codes and sent-tracking go with them
+  await pool.query(`DELETE FROM line_usage_group WHERE company_id = ?`, [id]);
   await pool.query(`DELETE FROM alert_events WHERE company_id = ?`, [id]);
   const SECRET = 'test-secret-abc123', TOKEN = 'test-token-xyz789';
-  const v0 = await line.publicView(id, 'https://x.test');
-  check('not ready before keys are set', v0.ready === false && /\/api\/webhooks\/line\/[0-9a-f]{36}$/.test(v0.webhook_url));
-  await line.save(id, { channel_secret: SECRET, access_token: TOKEN, enabled: true });
-  const [[row]] = await pool.query(`SELECT * FROM company_line WHERE company_id = ?`, [id]);
-  check('secrets stored encrypted', !JSON.stringify(row).includes(SECRET) && !JSON.stringify(row).includes(TOKEN));
-  const v1 = await line.publicView(id, 'https://x.test');
-  check('view never returns secrets', v1.ready && !JSON.stringify(v1).includes(SECRET) && !JSON.stringify(v1).includes(TOKEN), JSON.stringify(v1));
-  const key = row.webhook_key;
+  const bots = line.bots, groups = line.groups;
+  const v0 = await line.publicView(id, 'https://x.test', { kss: true });
+  check('no special bot yet: only the central bot is listed', v0.bots.length === 1 && v0.bots[0].kind === 'central' && v0.groups.length === 0 && v0.ready === false);
+  const bot = await bots.addSpecial(id, { name: 'บอทเทส', channel_secret: SECRET, access_token: TOKEN, monthly_quota: 300 });
+  await line.save(id, { enabled: true });
+  const [[row]] = await pool.query(`SELECT * FROM line_bots WHERE id = ?`, [bot.id]);
+  check('keys stored encrypted', !JSON.stringify(row).includes(SECRET) && !JSON.stringify(row).includes(TOKEN));
+  const v1 = await line.publicView(id, 'https://x.test', { kss: true });
+  const vb1 = v1.bots.find((x) => x.id === bot.id);
+  check('KSS view never returns the keys, shows the webhook', !JSON.stringify(v1).includes(SECRET) && !JSON.stringify(v1).includes(TOKEN) && /\/api\/webhooks\/line\/[0-9a-f]{36}$/.test(vb1.webhook_url) && vb1.has_secret && vb1.has_token, JSON.stringify(vb1));
+  const vc = await line.publicView(id, 'https://x.test', { kss: false });
+  check('a company admin sees the bot by name only (no webhook, no hints)', !JSON.stringify(vc).includes('webhook_url') && !JSON.stringify(vc).includes('secret_hint'));
+  const key = bot.webhook_key;
   const post = async (events, secret = SECRET, k = key) => {
     const raw = Buffer.from(JSON.stringify({ events }));
     const sig = crypto.createHmac('sha256', secret).update(raw).digest('base64');
     return line.handleWebhook(k, raw, sig, JSON.parse(raw.toString()));
   };
   check('wrong signature → 401', (await post([], 'nope')) === 401);
-  let ev = (await line.publicView(id, 'x')).last_event_note;
-  check('wrong signature is explained in Admin', /ลายเซ็นไม่ตรง/.test(ev), ev);
-  check('Verify (no events) → 200 and noted', (await post([])) === 200 && /Verify ผ่าน/.test((await line.publicView(id, 'x')).last_event_note));
+  let ev = (await bots.get(bot.id)).last_event_note;
+  check('wrong signature is explained for KSS', /ลายเซ็นไม่ตรง/.test(ev), ev);
+  check('Verify (no events) → 200 and noted', (await post([])) === 200 && /Verify ผ่าน/.test((await bots.get(bot.id)).last_event_note));
   check('unknown key → 404', (await post([], SECRET, 'zzz')) === 404);
   const G1 = { type: 'group', groupId: 'Gexec1' }, G2 = { type: 'group', groupId: 'Gother' };
   check('join accepted', (await post([{ type: 'join', source: G1, replyToken: 'r1' }])) === 200);
-  const [[b1]] = await pool.query(`SELECT group_id FROM company_line WHERE company_id = ?`, [id]);
-  check('bound to first group', b1.group_id === 'Gexec1');
-  check('greeting replied (free reply API)', sent.length === 1 && sent[0].url === '/v2/bot/message/reply' && sent[0].auth === `Bearer ${TOKEN}`);
-  await line.save(id, { access_token: ' ' });
+  check('an unbound group is greeted with how to bind, and nothing is bound', sent.length === 1 && /ผูก/.test(sent[0].body.messages[0].text) && (await groups.groupsOf(id)).length === 0);
+  const code = await groups.createCode(id, bot.id, 'ผู้บริหาร');
+  await post([{ type: 'message', source: G1, replyToken: 'rb', message: { type: 'text', text: `ผูก ${code.code}` } }]);
+  const gs1 = await groups.groupsOf(id);
+  check('the code ties the group to the company and names it in the reply', gs1.length === 1 && gs1[0].group_id === 'Gexec1' && gs1[0].label === 'ผู้บริหาร' && sent[sent.length - 1].url === '/v2/bot/message/reply' && sent[sent.length - 1].auth === `Bearer ${TOKEN}` && /เชื่อมกลุ่มนี้กับ/.test(sent[sent.length - 1].body.messages[0].text));
+  check('the code is single-use', (await groups.codesOf(id)).length === 0);
+  const nb = sent.length;
   await post([{ type: 'message', source: G1, replyToken: 'rx', message: { type: 'text', text: 'hello' } }]);
-  check('ordinary chat in the group is noted, not answered', sent.length === 1 && /ไม่ใช่คำสั่ง/.test((await line.publicView(id, 'x')).last_event_note));
+  check('ordinary chat in the group is not answered', sent.length === nb);
   await post([{ type: 'message', source: G2, replyToken: 'r2', message: { type: 'text', text: 'สถานะ' } }]);
-  check('other group ignored (no reply, no rebinding)', sent.length === 1);
+  check('other group ignored (no reply, no binding)', sent.length === nb && (await groups.groupsOf(id)).length === 1);
   await post([{ type: 'message', source: { type: 'user', userId: 'U1' }, replyToken: 'r3', message: { type: 'text', text: 'สถานะ' } }]);
-  check('1:1 chat ignored', sent.length === 1);
+  check('1:1 chat ignored', sent.length === nb);
   await post([{ type: 'message', source: G1, replyToken: 'r4', message: { type: 'text', text: 'สถานะ' } }]);
   const st = sent[sent.length - 1];
-  check('"สถานะ" lists every open alert (branch audit + price)', sent.length === 2 && /บางนา/.test(st.body.messages[0].text) && /กุ้งขาว/.test(st.body.messages[0].text), JSON.stringify(st.body));
+  check('"สถานะ" lists every open alert (branch audit + price)', sent.length === nb + 1 && /บางนา/.test(st.body.messages[0].text) && /กุ้งขาว/.test(st.body.messages[0].text), JSON.stringify(st.body));
   const a1 = await line.sendAlert(id, { base: 'https://app.test' });
   const p = sent[sent.length - 1];
   const flexStr = JSON.stringify(p.body.messages[0]);
   const q1 = await line.publicView(id, 'https://x.test');
-  check('quota counts the push (1 member by default)', q1.quota.used >= 1 && q1.quota.limit === 300, JSON.stringify(q1.quota));
+  const qb = q1.quota.bots.find((x) => x.bot_id === bot.id);
+  check('quota counts the push, charging a middling size when LINE will not say how big the group is', qb.used >= 1 && qb.used === bots.DEFAULT_MEMBERS() && qb.limit === 300 && q1.groups[0].used === qb.used, JSON.stringify(qb));
   check('digest pushed to the group as one flex message', a1.sent && a1.count >= 7 && p.url === '/v2/bot/message/push' && p.body.to === 'Gexec1' && p.body.messages.length === 1 && p.body.messages[0].type === 'flex', JSON.stringify(a1));
   check('digest carries all three findings and the dashboard button', /สิ่งที่ควรดูวันนี้/.test(flexStr) && flexStr.includes('สาขา บางนา') && flexStr.includes('กุ้งขาว') && flexStr.includes('https://app.test/'));
   check('digest leaves out what is normal or below the baht floor', !flexStr.includes('สาขา สยาม:') && !flexStr.includes('มะนาว'));
   check('stale PO / SO are summarised (count, value, oldest) with the oldest few', /PO ค้างไม่ปิด: \d+ ใบ · ฿[\d,]+ · เก่าสุด \d+ วัน/.test(flexStr) && /SO ครัวกลางค้างไม่ปิด: 3 ใบ/.test(flexStr) && /และอีก \d+ ใบใน Dashboard/.test(flexStr));
   const n = sent.length;
   const a2 = await line.sendAlert(id, { base: 'https://app.test' });
-  await pool.query(`UPDATE company_line SET monthly_quota = 10, quota_used = 9, quota_month = DATE_FORMAT(DATE_ADD(NOW(), INTERVAL 7 HOUR), '%Y-%m') WHERE company_id = ?`, [id]);
-  const qw = (await line.publicView(id, 'https://x.test')).quota;
-  check('quota warns at 80% and shows 90%', qw.warn && !qw.full && qw.pct === 90, JSON.stringify(qw));
-  await pool.query(`UPDATE company_line SET quota_used = 3, monthly_quota = 300, quota_month = '2020-01' WHERE company_id = ?`, [id]);
-  check('quota resets when the month changes', (await line.publicView(id, 'https://x.test')).quota.used === 0);
+  await bots.updateSpecial(id, bot.id, { monthly_quota: 10 });
+  const g0 = (await groups.groupsOf(id))[0];
+  await pool.query(`UPDATE line_usage_group SET messages = 9 WHERE line_group_id = ? AND month = ?`, [g0.id, bots.monthOf()]);
+  const qw = (await line.publicView(id, 'https://x.test')).quota.bots.find((x) => x.bot_id === bot.id);
+  check('quota warns at 80% and shows 90%', qw.level === 'warn' && qw.pct === 90, JSON.stringify(qw));
+  await pool.query(`UPDATE line_usage_group SET month = '2020-01' WHERE line_group_id = ?`, [g0.id]);
+  await bots.updateSpecial(id, bot.id, { monthly_quota: 300 });
+  check('quota resets when the month changes', (await line.publicView(id, 'https://x.test')).quota.bots.find((x) => x.bot_id === bot.id).used === 0);
   check('nothing new → nothing sent', a2.sent === false && sent.length === n, JSON.stringify(a2));
   await pool.query(`UPDATE alert_events SET sig = 'worse' WHERE company_id = ? AND watcher = 'price' AND finding_key LIKE 'SEA-001%'`, [id]);
   const alerts = require('../lib/alerts');
@@ -106,15 +122,18 @@ const mock = http.createServer((req, res) => {
     await pool.query(`DELETE FROM company_line WHERE company_id = ?`, [bare.id]);
   }
   await sm.save(id, ['cks_sales', 'purchases']);
-  const [[sd]] = await pool.query(`SELECT summary_day FROM company_line WHERE company_id = ?`, [id]);
+  const [[sd]] = await pool.query(`SELECT summary_day FROM line_groups WHERE company_id = ?`, [id]);
   check('first digest of the day marks the numbers as sent', sd.summary_day === require('../lib/alerts').bkkToday(), String(sd.summary_day));
   await sm.save(bare ? bare.id : id, ['wastage']);
   if (bare) check('API cannot save a family no dashboard uses', (await sm.view(bare.id)).every((x) => !x.selected));
-  await line.unbindGroup(id);
+  const [[had]] = await pool.query(`SELECT COUNT(*) n FROM line_group_sent WHERE line_group_id = ?`, [g0.id]);
+  await groups.removeGroup(id, g0.id);
   let err = null; try { await line.sendAlert(id); } catch (e) { err = e; }
   check('no group → clear error', err && /ผูกกลุ่ม/.test(err.message));
-  const [[left]] = await pool.query(`SELECT COUNT(*) n FROM alert_events WHERE company_id = ? AND sent_sig IS NOT NULL`, [id]);
-  check('unbinding the group forgets what was sent', left.n === 0);
+  const [[left]] = await pool.query(`SELECT COUNT(*) n FROM line_group_sent WHERE line_group_id = ?`, [g0.id]);
+  check('removing a group forgets what it was sent', had.n > 0 && left.n === 0, `${had.n} -> ${left.n}`);
+  await pool.query(`DELETE FROM line_bots WHERE company_id = ?`, [id]);
+  await pool.query(`DELETE FROM line_usage_group WHERE company_id = ?`, [id]);
   await pool.query(`DELETE FROM company_line WHERE company_id = ?`, [id]);
   await pool.query(`DELETE FROM alert_events WHERE company_id = ?`, [id]);
   console.log(`\n${pass} passed, ${fail} failed`);

@@ -1,0 +1,229 @@
+// KSS's LINE bots and a company's groups (lib/lineBots.js, lib/lineGroups.js, lib/line.js) against a
+// local mock of the LINE API: the central bot and one webhook; binding by one-use code (single use,
+// expiry, a wrong code, a race, guessing, a code for another bot); several groups per company, each
+// receiving only what it is set to (watchers, branches, severity), each remembering what it was told;
+// special bots (only their company, only KSS adds them); the hard quota ceiling; leaving a group.
+// Needs the DB in the env.
+const http = require('http');
+const crypto = require('crypto');
+const pool = require('../db/pool');
+let pass = 0, fail = 0;
+const check = (n, c, x = '') => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${c ? '' : '  ' + x}`); };
+const sent = [];
+const mock = http.createServer((req, res) => {
+  let b = '';
+  req.on('data', (d) => (b += d));
+  req.on('end', () => {
+    sent.push({ url: req.url, auth: req.headers.authorization, body: b ? JSON.parse(b) : {} });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(req.url.includes('/members/count') ? '{"count":8}' : req.url.includes('/summary') ? '{"groupName":"กลุ่มจากไลน์"}' : '{}');
+  });
+});
+const pushes = (to) => sent.filter((s) => s.url === '/v2/bot/message/push' && (!to || s.body.to === to));
+const text = (s) => JSON.stringify(s.body.messages);
+(async () => {
+  await new Promise((r) => mock.listen(0, '127.0.0.1', r));
+  process.env.LINE_API_BASE = `http://127.0.0.1:${mock.address().port}`;
+  const SECRET = 'central-secret-123', TOKEN = 'central-token-456';
+  delete process.env.LINE_CHANNEL_SECRET; delete process.env.LINE_CHANNEL_ACCESS_TOKEN;
+  process.env.LINE_MONTHLY_QUOTA = '1000';
+  const line = require('../lib/line');
+  const alerts = require('../lib/alerts');
+  const { bots, groups } = line;
+  const mk = async (n) => (await pool.query(`INSERT INTO companies (name, status) VALUES (?, 'demo')`, [n]))[0].insertId;
+  const [A, B] = [await mk('LINE groups test A'), await mk('LINE groups test B')];
+  for (const id of [A, B]) await line.ensure(id);
+  const central = await bots.central();
+  await pool.query(`DELETE FROM line_usage_group WHERE bot_id = ?`, [central.id]); // a clean month on the shared bot
+
+  // The watchers' findings are fixtures, so what each group receives is exactly known.
+  const TODAY = alerts.bkkToday();
+  const f = (watcher, key, severity, branch, sig = 's1') => ({ watcher, finding_key: key, severity, impact: 1000, branch, subject: `${key} · ${branch || 'ครัวกลาง'}`, detail: `รายละเอียด ${key}`, sig, first_seen: TODAY, last_seen: TODAY, is_active: 1, rank: 1, change_pct: 12, age_days: 3, status: 'ใหม่' });
+  let FIX = [f('price', 'P-BN', 'สูง', 'สาขา บางนา'), f('price', 'P-SY', 'กลาง', 'สาขา สยาม'), f('ck', 'C-BN', 'วิกฤต', 'สาขา บางนา'), f('so', 'S-1', 'สูง', ''), f('po', 'O-SY', 'วิกฤต', 'สาขา สยาม')];
+  const realEval = alerts.evaluate, realHist = alerts.history;
+  alerts.evaluate = async () => ({ findings: [], note: '' });
+  alerts.history = async (c, k) => FIX.filter((x) => x.watcher === k).map((x) => ({ ...x }));
+  const post = async (secret, events, k) => {
+    const raw = Buffer.from(JSON.stringify({ events }));
+    const sig = crypto.createHmac('sha256', secret).update(raw).digest('base64');
+    return k ? line.handleWebhook(k, raw, sig, JSON.parse(raw.toString())) : line.handleCentralWebhook(raw, sig, JSON.parse(raw.toString()));
+  };
+  const say = (groupId, t, rt = 'rt') => ({ type: 'message', source: { type: 'group', groupId }, replyToken: rt, message: { type: 'text', text: t } });
+  const replies = () => sent.filter((s) => s.url === '/v2/bot/message/reply');
+  const lastReply = () => { const r = replies(); return r.length ? text(r[r.length - 1]) : ''; };
+
+  // ---- the central bot ----
+  check('central bot has no keys in the DB (env only)', (await bots.central()).channel_secret_enc === null && !bots.centralReady());
+  check('central webhook is 404 while its keys are not set', (await post(SECRET, [])) === 404);
+  let err = null; try { await groups.createCode(A, central.id); await line.sendAlert(A); } catch (e) { err = e; }
+  check('nothing can be sent while the central bot is unconfigured', err && /ผูกกลุ่ม/.test(err.message));
+  process.env.LINE_CHANNEL_SECRET = SECRET; process.env.LINE_CHANNEL_ACCESS_TOKEN = TOKEN;
+  check('central webhook: wrong signature → 401, right one → 200', (await post('nope', [])) === 401 && (await post(SECRET, [])) === 200);
+  await pool.query(`DELETE FROM line_bind_codes WHERE company_id IN (?, ?)`, [A, B]);
+
+  // ---- binding by code ----
+  const codeA1 = await groups.createCode(A, central.id, 'ผู้บริหาร'), codeB1 = await groups.createCode(B, central.id, '');
+  check('each company gets its own code (8 characters, no look-alikes)', /^[A-HJ-NP-Z2-9]{8}$/.test(codeA1.code) && codeA1.code !== codeB1.code);
+  check('an unbound group typing nothing useful gets no reply', (await post(SECRET, [say('G-stranger', 'สวัสดี')])) === 200 && replies().length === 0);
+  await post(SECRET, [{ type: 'join', source: { type: 'group', groupId: 'G-stranger' }, replyToken: 'j1' }]);
+  check('joining an unbound group: only a how-to-bind greeting', replies().length === 1 && /ผูก/.test(lastReply()) && (await groups.groupsOf(A)).length === 0);
+  await post(SECRET, [say('G1', 'ผูก WRONG123')]);
+  check('a wrong code is refused and binds nothing', /ไม่ถูกต้อง/.test(lastReply()) && (await groups.groupsOf(A)).length === 0);
+  await post(SECRET, [say('G1', `ผูก ${codeA1.code.toLowerCase()}`)]);
+  const ga = await groups.groupsOf(A);
+  check('the right code binds the group to company A (any letter case), naming the company', ga.length === 1 && ga[0].group_id === 'G1' && ga[0].bot_id === central.id && /LINE groups test A/.test(lastReply()), lastReply());
+  check('the group gets its name from LINE and its size', ga[0].label === 'ผู้บริหาร' && ga[0].members === 8);
+  await post(SECRET, [say('G2', `ผูก ${codeA1.code}`)]);
+  check('the code works once: a second group using it is refused', (await groups.groupsOf(A)).length === 1 && /ไม่ถูกต้อง|หมดอายุ/.test(lastReply()));
+  await post(SECRET, [say('G1', `ผูก ${codeB1.code}`)]);
+  check('a group already bound cannot be re-bound to another company with B\'s code', (await groups.groupsOf(B)).length === 0 && (await groups.groupsOf(A)).length === 1);
+  const [codeX, codeY] = [await groups.createCode(A, central.id, 'ครัวกลาง'), await groups.createCode(B, central.id, 'B ผู้บริหาร')];
+  const race = await Promise.all([groups.tryBind(central, 'G-race1', codeX.code), groups.tryBind(central, 'G-race2', codeX.code)]);
+  check('two groups racing for one code: exactly one wins', race.filter((r) => r.status === 'bound').length === 1 && race.filter((r) => r.status === 'invalid').length === 1, JSON.stringify(race));
+  await groups.removeGroup(A, (await groups.groupsOf(A)).find((g) => g.group_id.startsWith('G-race')).id);
+  await pool.query(`UPDATE line_bind_codes SET expires = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE code = ?`, [codeY.code]);
+  check('an expired code does not bind', (await groups.tryBind(central, 'G-late', codeY.code)).status === 'invalid');
+  let st = null; for (let k = 0; k < 6; k++) st = await groups.tryBind(central, 'G-guesser', 'AAAA' + k + 'AAA');
+  check('a group guessing codes is locked out after 5 misses (even with a right one)', st.status === 'locked' && (await groups.tryBind(central, 'G-guesser', (await groups.createCode(B, central.id)).code)).status === 'locked');
+  await pool.query(`DELETE FROM line_bind_codes WHERE company_id = ?`, [B]);
+  for (let k = 0; k < 5; k++) await groups.createCode(B, central.id);
+  err = null; try { await groups.createCode(B, central.id); } catch (e) { err = e; }
+  check('at most 5 unused codes per company', err && err.status === 409);
+  await pool.query(`DELETE FROM line_bind_codes WHERE company_id = ?`, [B]);
+
+  // ---- three more groups for A, each set to receive something different ----
+  const mkGroup = async (company, bot, gid, label) => { const c = await groups.createCode(company, bot.id, label); const r = await groups.tryBind(bot, gid, c.code); return r.group_row_id; };
+  const g1 = ga[0].id; // everything
+  const g2 = await mkGroup(A, central, 'G-bn', 'สาขาบางนา');
+  const g3 = await mkGroup(A, central, 'G-crit', 'เฉพาะวิกฤต');
+  const g4 = await mkGroup(A, central, 'G-so', 'ฝ่ายขาย');
+  await groups.updateGroup(A, g2, { branches: ['สาขา บางนา'] });
+  await groups.updateGroup(A, g3, { min_severity: 'วิกฤต' });
+  await groups.updateGroup(A, g4, { watchers: ['so'] });
+  err = null; try { await groups.updateGroup(B, g2, { label: 'x' }); } catch (e) { err = e; }
+  check('a company cannot change another company\'s group', err && err.status === 404);
+  for (const bad of [{ min_severity: 'ร้ายแรง' }, { watchers: ['nope'] }, { branches: 'บางนา' }, { enabled: 'yes' }]) { err = null; try { await groups.updateGroup(A, g2, bad); } catch (e) { err = e; } check(`invalid setting refused: ${JSON.stringify(bad)}`, err && err.status === 400); }
+  const gv = await groups.getGroup(g2);
+  check('a branch-limited group never gets the company-wide daily numbers', gv.numbers === false && gv.branches.join() === 'สาขา บางนา');
+  await groups.updateGroup(A, g2, { numbers: true });
+  check('…even when asked to (while a branch filter is set)', (await groups.getGroup(g2)).numbers === false);
+  await line.save(A, { enabled: true });
+
+  sent.length = 0;
+  const r1 = await line.sendAlert(A, { base: 'https://app.test' });
+  const to = (gid) => pushes(gid).map(text).join('');
+  check('send: every group of the company is addressed once', r1.sent && pushes().length === 4 && ['G1', 'G-bn', 'G-crit', 'G-so'].every((g) => pushes(g).length === 1), JSON.stringify(r1.groups));
+  check('the all-purpose group gets all five findings', ['P-BN', 'P-SY', 'C-BN', 'S-1', 'O-SY'].every((k) => to('G1').includes(k)), to('G1').slice(0, 200));
+  check('the branch group gets only its branch (not the branch-less SO, not Siam)', to('G-bn').includes('P-BN') && to('G-bn').includes('C-BN') && !to('G-bn').includes('S-1') && !to('G-bn').includes('P-SY') && !to('G-bn').includes('O-SY'));
+  check('the critical-only group gets only the critical ones', to('G-crit').includes('C-BN') && to('G-crit').includes('O-SY') && !to('G-crit').includes('P-BN') && !to('G-crit').includes('S-1'));
+  check('the SO-only group gets only SO findings', to('G-so').includes('S-1') && !to('G-so').includes('P-BN') && !to('G-so').includes('C-BN'));
+  sent.length = 0;
+  const r2 = await line.sendAlert(A, { base: 'https://app.test' });
+  check('nothing new → nothing is sent to any group', !r2.sent && pushes().length === 0, JSON.stringify(r2));
+  FIX = FIX.map((x) => (x.finding_key === 'P-BN' ? { ...x, sig: 's2' } : x));
+  sent.length = 0;
+  await line.sendAlert(A, { base: 'https://app.test' });
+  check('a finding that got worse goes only to the groups that receive it, alone', pushes().length === 2 && pushes('G1').length === 1 && pushes('G-bn').length === 1 && to('G1').includes('P-BN') && !to('G1').includes('C-BN') && /ยังเปิดอยู่อีก/.test(to('G1')));
+  const g5 = await mkGroup(A, central, 'G-new', 'กลุ่มใหม่');
+  sent.length = 0;
+  await line.sendAlert(A, { base: 'https://app.test' });
+  check('a group added later is told everything open, the others nothing', pushes().length === 1 && pushes('G-new').length === 1 && ['P-BN', 'P-SY', 'C-BN', 'S-1', 'O-SY'].every((k) => to('G-new').includes(k)));
+  await groups.updateGroup(A, g5, { enabled: false });
+  sent.length = 0;
+  await line.sendAlert(A, { force: true, base: 'https://app.test' });
+  check('force resends what each group receives; a switched-off group is skipped', pushes().length === 4 && pushes('G-new').length === 0);
+  // a finding that disappears and comes back is new again
+  await pool.query(`UPDATE line_group_sent SET sent_on = '2020-01-01' WHERE line_group_id = ? AND finding_key = 'S-1'`, [g4]);
+  sent.length = 0;
+  await line.sendAlert(A, { base: 'https://app.test' });
+  check('a finding that came back after this group was last told long ago is sent to that group again, not to the others', pushes().length === 1 && pushes('G-so').length === 1, `${pushes().map((p) => p.body.to)}`);
+
+  // ---- "สถานะ" is limited to what the group receives ----
+  sent.length = 0;
+  await post(SECRET, [say('G-bn', 'สถานะ', 'st1')]);
+  const stBn = lastReply();
+  check('"สถานะ" in the branch group lists only its branch', stBn.includes('P-BN') && !stBn.includes('P-SY') && !stBn.includes('S-1'), stBn);
+  await post(SECRET, [say('G1', 'สถานะ', 'st2')]);
+  check('"สถานะ" in the all-purpose group lists everything', ['P-BN', 'P-SY', 'S-1', 'O-SY'].every((k) => lastReply().includes(k)));
+  check('replying to "สถานะ" costs no quota', replies().length === 2 && pushes().length === 0);
+
+  // ---- quota: counted per group, charged by members, hard ceiling ----
+  const use = async (company, bot) => bots.usedByCompany(company, { botId: bot.id });
+  const [[ur]] = await pool.query(`SELECT messages FROM line_usage_group WHERE line_group_id = ? AND month = ?`, [g2, bots.monthOf()]);
+  check('each push is charged by group size (8 members from LINE) per group', ur.messages % 8 === 0 && ur.messages >= 8 && (await use(A, central)) > 0, String(ur.messages));
+  await pool.query(`UPDATE company_line SET monthly_quota = ? WHERE company_id = ?`, [(await use(A, central)) + 5, A]);
+  let q = await bots.quotaOf(A);
+  check('the company cap on the central bot shows as nearly full', ['high', 'full'].includes(q.level), JSON.stringify(q.bots[0]));
+  sent.length = 0;
+  FIX = FIX.map((x) => (x.finding_key === 'C-BN' ? { ...x, sig: 's9' } : x));
+  const rq = await line.sendAlert(A, { base: 'https://app.test' });
+  check('at the cap NOTHING is sent — a critical finding included', !rq.sent && pushes().length === 0 && /เต็มแล้ว/.test(rq.reason || ''), JSON.stringify(rq));
+  check('…and force does not get past it either', !(await line.sendAlert(A, { force: true })).sent && pushes().length === 0);
+  err = null; try { await line.sendTest(A, g1); } catch (e) { err = e; }
+  check('a test message respects the ceiling too', err && err.status === 409);
+  await pool.query(`UPDATE company_line SET monthly_quota = 100000 WHERE company_id = ?`, [A]);
+  process.env.LINE_MONTHLY_QUOTA = String((await bots.usedByBot(central.id)) + 3);
+  const rp = await line.sendAlert(A, { base: 'https://app.test' });
+  check('the whole plan\'s ceiling stops everyone, with its own message', !rp.sent && /OA กลาง/.test(rp.reason || ''), JSON.stringify(rp));
+  process.env.LINE_MONTHLY_QUOTA = '1000';
+  await pool.query(`UPDATE company_line SET monthly_quota = 100000 WHERE company_id = ?`, [A]);
+  const used0 = await use(A, central);
+  await line.sendTest(A, g1);
+  check('a test message is counted', (await use(A, central)) === used0 + 8 && pushes('G1').length === 1 && /ทดสอบ/.test(to('G1')));
+  const ov = await bots.overview();
+  check('KSS overview: every bot with its use, every company with its cap and level', ov.bots.some((b) => b.kind === 'central') && ov.companies.find((c) => c.id === A).groups === 5 && Array.isArray(ov.warnings));
+  const lv = bots.levelOf;
+  check('levels: ok / warn at 80% / high at 95% / full at the limit', lv(79, 100) === 'ok' && lv(80, 100) === 'warn' && lv(95, 100) === 'high' && lv(100, 100) === 'full');
+
+  // ---- special bots ----
+  err = null; try { await bots.addSpecial(A, { name: '', channel_secret: 'a', access_token: 'b' }); } catch (e) { err = e; }
+  check('a special bot needs a name and both keys', err && err.status === 400);
+  const SP = { secret: 'special-secret-1', token: 'special-token-2' };
+  const sb = await bots.addSpecial(A, { name: 'บอทแบรนด์ A', channel_secret: SP.secret, access_token: SP.token, monthly_quota: 30 });
+  check('a special bot is listed for its company only', (await bots.botsFor(A)).some((b) => b.id === sb.id) && !(await bots.botsFor(B)).some((b) => b.id === sb.id));
+  check('its keys are encrypted at rest', !JSON.stringify((await bots.get(sb.id))).includes(SP.secret) && !JSON.stringify((await bots.get(sb.id))).includes(SP.token));
+  const cs = await groups.createCode(A, sb.id, 'แบรนด์');
+  check('a code for one bot does not bind under another bot', (await groups.tryBind(central, 'G-wrongbot', cs.code)).status === 'invalid');
+  const bound = await post(SP.secret, [say('G-sp', `ผูก ${cs.code}`)], sb.webhook_key);
+  const gsp = (await groups.groupsOf(A)).find((g) => g.group_id === 'G-sp');
+  check('the special bot binds through its own webhook, replying with its own token', bound === 200 && gsp && gsp.bot_id === sb.id && replies().pop().auth === `Bearer ${SP.token}`);
+  check('the special bot\'s webhook refuses the central secret', (await post(SECRET, [], sb.webhook_key)) === 401);
+  FIX = FIX.map((x) => ({ ...x, sig: x.sig + 'n' }));
+  sent.length = 0;
+  await line.sendAlert(A, { base: 'https://app.test' });
+  check('a group of the special bot is sent with the special bot\'s token', pushes('G-sp').length === 1 && sent.find((s) => s.body.to === 'G-sp').auth === `Bearer ${SP.token}` && sent.find((s) => s.body.to === 'G1').auth === `Bearer ${TOKEN}`);
+  check('its usage counts against its own plan, not the central one', (await bots.usedByBot(sb.id)) === 8 && (await bots.quotaOf(A)).bots.find((b) => b.bot_id === sb.id).limit === 30);
+  await bots.updateSpecial(A, sb.id, { active: false });
+  FIX = FIX.map((x) => ({ ...x, sig: x.sig + 'm' }));
+  sent.length = 0;
+  await line.sendAlert(A, { base: 'https://app.test' });
+  check('a switched-off bot sends nothing, the other groups still do', pushes('G-sp').length === 0 && pushes('G1').length === 1);
+  err = null; try { await bots.removeSpecial(A, sb.id); } catch (e) { err = e; }
+  check('a special bot with groups cannot be removed', err && err.status === 409);
+  err = null; try { await bots.updateSpecial(B, sb.id, { name: 'x' }); } catch (e) { err = e; }
+  check('another company cannot change it', err && err.status === 404);
+
+  // ---- leaving, and one group on one bot only ----
+  await post(SECRET, [{ type: 'leave', source: { type: 'group', groupId: 'G-so' } }]);
+  check('removing the bot from a group unbinds it', !(await groups.groupsOf(A)).some((g) => g.group_id === 'G-so'));
+  const [[hist]] = await pool.query(`SELECT COALESCE(SUM(messages), 0) AS n FROM line_usage_group WHERE line_group_id = ?`, [g4]);
+  check('…but what it used stays counted for billing', Number(hist.n) > 0);
+  await groups.removeGroup(A, gsp.id);
+  await bots.removeSpecial(A, sb.id);
+  check('a special bot with no groups can be removed', !(await bots.get(sb.id)));
+
+  // ---- what the Admin screen is given ----
+  const v = await line.publicView(A, 'https://x.test', { kss: false });
+  check('view: groups with their settings and use, open codes, bots by name, quota per bot', v.groups.length >= 4 && v.groups.find((g) => g.id === g2).branches.join() === 'สาขา บางนา' && v.groups.every((g) => typeof g.used === 'number') && Array.isArray(v.codes) && v.quota.bots.length >= 1 && !JSON.stringify(v).includes(TOKEN));
+
+  // cleanup
+  alerts.evaluate = realEval; alerts.history = realHist;
+  for (const id of [A, B]) {
+    await pool.query(`DELETE FROM line_usage_group WHERE company_id = ?`, [id]);
+    await pool.query(`DELETE FROM companies WHERE id = ?`, [id]);
+  }
+  console.log(`\n${pass} passed, ${fail} failed`);
+  mock.close();
+  await pool.end();
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

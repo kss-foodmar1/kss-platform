@@ -503,6 +503,7 @@ function renderAdminMain() {
   if (sel.type === 'new-company') return renderNewCompany(main);
   if (sel.type === 'catalog') return renderCatalog(main);
   if (sel.type === 'fmh') return renderFmhDiagnostics(main);
+  if (sel.type === 'line') return renderLineOverview(main);
   if (sel.type === 'news') return renderNews(main);
   if (sel.type === 'ai-questions') return renderAiQuestions(main);
   if (sel.type === 'self-serve') return renderSelfServeAdmin(main);
@@ -1471,9 +1472,104 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
     })
   );
 }
-// ---------- LINE bot: alerts to the executive group ----------
-// The company brings its own LINE Official Account. Secrets are write-only:
-// once saved only "ends in ...." comes back.
+// ---------- LINE bot: alerts to the executive groups ----------
+// KSS owns every bot. A company ties as many LINE groups as it wants to a bot (one-use code typed in
+// the group) and sets what each group receives. KSS alone wires bots and sees how they are set up.
+// Secrets are write-only: once saved only "ends in ...." comes back.
+const LINE_LEVEL_TEXT = { warn: 'ใกล้เต็ม', high: 'ใกล้เต็มมาก', full: 'เต็มแล้ว' };
+const LINE_SEVS = ['วิกฤต', 'สูง', 'กลาง'];
+const nTh = (n) => Number(n || 0).toLocaleString('th-TH');
+
+function lineQuotaHtml(v) {
+  const rows = (v.quota && v.quota.bots) || [];
+  const worst = rows.filter((b) => b.level !== 'ok');
+  const banners = worst.map((b) => {
+    const who = b.kind === 'central' ? 'โควตาข้อความ LINE ของบริษัทนี้' : `โควตาของบอท "${b.bot_name}"`;
+    if (b.level === 'full') return `<div class="error-msg" role="alert"><b>${esc(who)}เดือนนี้เต็มแล้ว</b> (${nTh(b.used)} / ${nTh(b.limit)}) ระบบหยุดส่งทุกอย่างจนถึงต้นเดือนหน้า รวมถึงเรื่องวิกฤต ${v.is_kss ? 'เพิ่มโควตาของบริษัทหรืออัปเกรดแพ็กเกจ LINE OA เพื่อส่งต่อได้ทันที' : 'ติดต่อทีม KSS เพื่อเพิ่มโควตา'}</div>`;
+    return `<div class="warn-msg" role="status"><b>${esc(who)}${LINE_LEVEL_TEXT[b.level]}</b> (${nTh(b.used)} / ${nTh(b.limit)} · ${b.pct}%) ${v.is_kss ? 'เพิ่มโควตาก่อนเต็ม' : 'ติดต่อทีม KSS เพื่อเพิ่มโควตาก่อนที่การแจ้งเตือนจะหยุดส่ง'}</div>`;
+  }).join('');
+  const bars = rows.map((b) => {
+    const label = b.kind === 'central'
+      ? `${v.is_kss ? 'OA กลางของ KSS · โควตาบริษัทนี้' : 'โควตาข้อความเดือนนี้'}`
+      : `บอท "${b.bot_name}"`;
+    return `<div class="line-bar-row">
+      <div class="line-bar-text">${esc(label)}: ใช้ ${nTh(b.used)} / ${nTh(b.limit)} (${b.pct}%)${b.kind === 'central' && v.is_kss ? ` · ทั้งระบบ ${nTh(b.pool_used)} / ${nTh(b.pool_limit)}` : ''}</div>
+      <div class="line-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, b.pct)}" aria-label="${esc(label)}"><span class="line-bar-fill lvl-${esc(b.level)}" style="width:${Math.min(100, b.pct)}%"></span></div>
+    </div>`;
+  }).join('');
+  return `${banners}<div class="line-quota">${bars}<p class="helper-text">ส่งเข้ากลุ่ม 1 ครั้ง นับเท่าจำนวนคนในกลุ่ม (กลุ่ม 10 คน = 10 ข้อความ) · ข้อความที่ตอบเมื่อมีคนพิมพ์ "สถานะ" ไม่นับโควตา</p></div>`;
+}
+
+function lineGroupHtml(g, v) {
+  const opts = [...new Set([...(v.branch_options || []), ...(g.branches || [])])];
+  const scopeSome = !!(g.branches && g.branches.length);
+  const watchAll = !g.watchers;
+  const ready = g.bot_active;
+  const members = g.members ? `${g.members} คน` : 'ยังไม่ทราบจำนวนคน (คิดโควตาโดยประมาณ)';
+  return `<section class="line-group" data-gid="${g.id}">
+    <div class="line-group-head">
+      <input type="text" class="lg-label" maxlength="80" value="${esc(g.label)}" aria-label="ชื่อกลุ่ม" placeholder="ชื่อกลุ่ม">
+      <span class="dot ${g.enabled && ready ? 'dot-good' : 'dot-off'}" aria-hidden="true"></span>
+    </div>
+    <p class="helper-text">บอท ${esc(g.bot_name)}${ready ? '' : ' (ถูกปิดอยู่)'} · ${esc(members)} · ใช้เดือนนี้ ${nTh(g.used)} ข้อความ${g.last_sent_at ? ` · ส่งล่าสุด ${esc(fmtDateTime(g.last_sent_at))}` : ' · ยังไม่เคยส่ง'}${g.last_event_note ? `<br>ล่าสุด: ${esc(g.last_event_note)}` : ''}</p>
+    <label class="check-row"><input type="checkbox" class="lg-enabled" ${g.enabled ? 'checked' : ''}> ส่งแจ้งเตือนเข้ากลุ่มนี้</label>
+    <fieldset class="line-watchers">
+      <legend>กลุ่มนี้รับเรื่อง</legend>
+      <div class="lg-watchers">${(v.watchers || []).map((w) => `<label class="check-row"><input type="checkbox" class="lg-w" value="${esc(w.key)}" ${watchAll || g.watchers.includes(w.key) ? 'checked' : ''}> ${esc(w.name)}</label>`).join('')}</div>
+      <label class="w-num">รับตั้งแต่ระดับ
+        <select class="lg-sev" aria-label="ระดับความรุนแรงขั้นต่ำ">${LINE_SEVS.map((s) => `<option value="${s}"${g.min_severity === s ? ' selected' : ''}>${s === 'กลาง' ? 'ทุกระดับ (กลางขึ้นไป)' : s === 'สูง' ? 'สูงขึ้นไป' : 'วิกฤตเท่านั้น'}</option>`).join('')}</select>
+      </label>
+      <div class="lg-scope">
+        <label class="check-row"><input type="radio" class="lg-scope-r" name="scope-${g.id}" value="all" ${scopeSome ? '' : 'checked'}> ทุกสาขา (รวมเรื่องที่ไม่ระบุสาขา เช่น ใบสั่งขายครัวกลาง)</label>
+        <label class="check-row"><input type="radio" class="lg-scope-r" name="scope-${g.id}" value="some" ${scopeSome ? 'checked' : ''}> เฉพาะสาขาที่เลือก</label>
+        <div class="lg-branches" ${scopeSome ? '' : 'hidden'}>
+          ${opts.length ? opts.map((b) => `<label class="check-row"><input type="checkbox" class="lg-b" value="${esc(b)}" ${g.branches && g.branches.includes(b) ? 'checked' : ''}> ${esc(b)}</label>`).join('') : '<p class="helper-text">ยังไม่พบรายชื่อสาขาจากข้อมูล — ตรวจว่าเชื่อมข้อมูล FMH แล้ว</p>'}
+        </div>
+      </div>
+    </fieldset>
+    <label class="check-row lg-numbers-row"><input type="checkbox" class="lg-numbers" ${g.numbers ? 'checked' : ''} ${scopeSome ? 'disabled' : ''}> ส่งตัวเลขรายวัน (เมื่อวาน) <span class="muted">— เป็นตัวเลขรวมทุกสาขา จึงไม่ส่งให้กลุ่มที่จำกัดสาขา</span></label>
+    <div class="btn-row">
+      <button type="button" class="btn small primary lg-save">บันทึกกลุ่มนี้</button>
+      <button type="button" class="btn small ghost lg-test" ${ready ? '' : 'disabled'}>ส่งข้อความทดสอบ</button>
+      <button type="button" class="btn small danger lg-remove">ลบกลุ่มนี้</button>
+    </div>
+  </section>`;
+}
+
+function lineBotAdminHtml(v) {
+  const rows = v.bots.map((b) => `<tr data-bid="${b.id}">
+      <td>${esc(b.name)}<br><span class="muted">${b.kind === 'central' ? 'OA กลาง (ใช้ร่วมทุกบริษัท)' : 'บอทพิเศษของบริษัทนี้'}</span></td>
+      <td>${b.ready ? '<span class="dot dot-good" aria-hidden="true"></span> พร้อมส่ง' : `<span class="dot dot-off" aria-hidden="true"></span> ${b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}`}</td>
+      <td class="num">${nTh(b.monthly_quota)}</td>
+      <td><input type="text" readonly class="line-webhook" value="${esc(b.webhook_url)}" aria-label="Webhook URL ของ ${esc(b.name)}"></td>
+      <td>${b.kind === 'special' ? `<button type="button" class="btn small ghost bot-edit">แก้ไข</button>` : ''}</td>
+    </tr>
+    ${b.kind === 'central' ? `<tr><td colspan="5" class="muted">${b.has_secret && b.has_token ? 'ตั้งค่าแล้วใน Railway Variables' : '<b>ยังไม่ได้ตั้งค่า</b> — ใส่ LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN และ LINE_MONTHLY_QUOTA ใน Railway Variables แล้วตั้ง Webhook URL ข้างบนใน LINE Developers'}${b.last_event_at ? ` · Webhook ล่าสุด ${esc(fmtDateTime(b.last_event_at))}: ${esc(b.last_event_note)}` : ''}</td></tr>` : `<tr class="bot-edit-row" hidden><td colspan="5">
+      <div class="bot-edit-form" data-bid="${b.id}">
+        <label class="field-label">ชื่อบอท</label><input type="text" class="be-name" value="${esc(b.name)}" maxlength="80">
+        <label class="field-label">โควตาข้อความต่อเดือน (ตามแพ็กเกจ LINE OA ของบอทนี้)</label><input type="number" min="1" class="be-quota" value="${esc(b.monthly_quota)}">
+        <label class="field-label">Channel secret ${b.has_secret ? `<span class="muted">(บันทึกแล้ว ${esc(b.secret_hint)})</span>` : ''}</label><input type="password" class="be-secret" autocomplete="off" placeholder="ใส่ใหม่เพื่อเปลี่ยน">
+        <label class="field-label">Channel access token ${b.has_token ? `<span class="muted">(บันทึกแล้ว ${esc(b.token_hint)})</span>` : ''}</label><input type="password" class="be-token" autocomplete="off" placeholder="ใส่ใหม่เพื่อเปลี่ยน">
+        <label class="check-row"><input type="checkbox" class="be-active" ${b.active ? 'checked' : ''}> เปิดใช้บอทนี้</label>
+        <div class="btn-row"><button type="button" class="btn small primary be-save">บันทึกบอท</button><button type="button" class="btn small danger be-remove">ลบบอท</button></div>
+        ${b.last_event_at ? `<p class="helper-text">Webhook ล่าสุด ${esc(fmtDateTime(b.last_event_at))}: ${esc(b.last_event_note)}</p>` : ''}
+      </div></td></tr>`}`).join('');
+  return `<fieldset class="line-watchers line-bots">
+    <legend>บอทของ KSS (เห็นเฉพาะทีม KSS)</legend>
+    <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>สถานะ</th><th class="num">โควตา/เดือน</th><th>Webhook URL (ใส่ใน LINE Developers)</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    <details class="bot-add"><summary>+ เปิดบอทพิเศษให้บริษัทนี้ (ต้องการชื่อ/รูปบอทของตัวเอง)</summary>
+      <p class="helper-text">KSS สร้าง OA และช่อง Messaging API ใน Provider ของ KSS แล้วนำ Channel secret / access token มาใส่ที่นี่ ต้นทุนแพ็กเกจ OA เป็นของ KSS จึงควรคิดค่าบริการรายเดือนขั้นต่ำกับบริษัท</p>
+      <div class="bot-add-form">
+        <label class="field-label">ชื่อบอท</label><input type="text" class="ba-name" maxlength="80" placeholder="เช่น บอทแจ้งเตือน ร้านเดโม">
+        <label class="field-label">โควตาข้อความต่อเดือน (ตามแพ็กเกจ OA)</label><input type="number" min="1" class="ba-quota" value="300">
+        <label class="field-label">Channel secret</label><input type="password" class="ba-secret" autocomplete="off">
+        <label class="field-label">Channel access token (long-lived)</label><input type="password" class="ba-token" autocomplete="off">
+        <div class="btn-row"><button type="button" class="btn small primary ba-save">เพิ่มบอท</button></div>
+      </div>
+    </details>
+  </fieldset>`;
+}
+
 async function renderLinePanel(container, companyId, flash = '') {
   if (!container) return;
   let v;
@@ -1483,28 +1579,40 @@ async function renderLinePanel(container, companyId, flash = '') {
     container.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`;
     return;
   }
-  const shared = v.mode === 'shared';
   const isKss = !!v.is_kss;
-  const state = !v.ready ? (shared ? 'OA กลางของ KSS ยังไม่ได้ตั้งค่า (ติดต่อทีม KSS)' : 'ยังไม่ได้ใส่ Channel secret / Access token') : !v.group_bound ? (shared ? 'รอผูกกลุ่ม — เชิญบอท KSS เข้ากลุ่ม LINE แล้วพิมพ์ "ผูก รหัส" ตามด้านล่าง' : 'รอผูกกลุ่ม — เชิญบอทเข้ากลุ่ม LINE แล้วพิมพ์ข้อความ 1 ข้อความ') : v.enabled ? 'เปิดใช้งาน · ส่งสรุปทุกวัน 08:30 เมื่อมีเรื่องใหม่หรือแย่ลง' : 'ผูกกลุ่มแล้ว · ปิดการส่งอัตโนมัติอยู่';
+  const usable = (v.bots || []).filter((b) => b.ready && b.active);
+  const activeGroups = (v.groups || []).filter((g) => g.enabled).length;
+  const state = !v.groups.length ? 'ยังไม่ได้ผูกกลุ่ม — กด "เพิ่มกลุ่ม" ด้านล่างแล้วพิมพ์รหัสในกลุ่ม LINE' : v.enabled ? `เปิดใช้งาน · ${activeGroups} กลุ่ม · ส่งสรุปทุกวัน 08:30 เมื่อมีเรื่องใหม่หรือแย่ลง` : `ผูกแล้ว ${v.groups.length} กลุ่ม · ปิดการส่งอัตโนมัติอยู่`;
+  const addDisabledWhy = !usable.length ? (isKss ? 'ยังไม่มีบอทที่พร้อมใช้ — ตั้งค่า OA กลางใน Railway หรือเพิ่มบอทพิเศษด้านล่าง' : 'ยังไม่พร้อมผูกกลุ่ม — ติดต่อทีม KSS เพื่อเปิดใช้บอท') : v.groups.length + v.codes.length >= v.max_groups ? `บริษัทหนึ่งผูกได้ไม่เกิน ${v.max_groups} กลุ่ม` : '';
   container.innerHTML = `
-    <p class="helper-text" style="margin-top:0;">ส่งสรุป "สิ่งที่ควรดูวันนี้" จาก widget ตัวเตือน เข้ากลุ่ม LINE ของผู้บริหาร ใช้ LINE Official Account ของบริษัทเอง ข้อความที่ตอบเมื่อมีคนพิมพ์ "สถานะ" ในกลุ่มไม่นับโควต้า ส่วนข้อความแจ้งเตือนอัตโนมัติจะนับตามแพ็กเกจของ OA</p>
+    <p class="helper-text" style="margin-top:0;">ส่งสรุป "สิ่งที่ควรดูวันนี้" จาก widget ตัวเตือนเข้ากลุ่ม LINE ของทีมคุณ ผ่านบอทของ KSS ผูกได้หลายกลุ่ม และกำหนดได้ว่าแต่ละกลุ่มรับเรื่องอะไร เช่น กลุ่มผู้บริหารรับทุกอย่าง กลุ่มสาขารับเฉพาะสาขาตัวเอง</p>
     ${v.sample ? '<div class="warn-msg" role="status">บริษัทนี้ยังใช้ข้อมูลตัวอย่าง จึงยังไม่ส่งสรุปเข้ากลุ่ม LINE (ไม่ให้ตัวเลขตัวอย่างหลุดเข้ากลุ่มจริง) จะเริ่มส่งเมื่อสลับเป็นข้อมูลจริง</div>' : ''}
-    <p class="status-line"><span class="dot ${v.ready && v.group_bound && v.enabled ? 'dot-good' : 'dot-off'}" aria-hidden="true"></span> ${esc(state)}${v.last_sent_at ? ` · ส่งล่าสุด ${esc(fmtDateTime(v.last_sent_at))}` : ''}</p>
-    <p class="helper-text line-event">${v.last_event_at ? `Webhook ล่าสุด ${esc(fmtDateTime(v.last_event_at))}: ${esc(v.last_event_note)}` : 'ยังไม่เคยมี LINE เรียก webhook นี้ (ถ้าตั้งค่าแล้ว ให้กด Verify ใน LINE Developers และตรวจว่า Use webhook เปิดอยู่)'}</p>
-    ${v.quota ? `<p class="helper-text line-quota${v.quota.warn ? ' warn' : ''}" role="status">โควตาข้อความเดือนนี้: ใช้ ${v.quota.used.toLocaleString('th-TH')} / ${v.quota.limit.toLocaleString('th-TH')} (${v.quota.pct}%)${v.quota.shared && isKss ? ` · OA กลางทั้งระบบ ${v.quota.pool_used.toLocaleString('th-TH')} / ${v.quota.pool_limit.toLocaleString('th-TH')}` : ''}${v.quota.members ? ` · กลุ่ม ${v.quota.members} คน ส่ง 1 ครั้ง = ${v.quota.members} ข้อความ` : ''}${v.quota.full ? ' — เต็มแล้ว ระบบส่งเฉพาะเรื่องวิกฤต' : v.quota.warn ? ' — ใกล้เต็ม ควรอัปเกรดแพ็กเกจ LINE OA' : ''}</p>` : ''}
-    <div class="line-msg">${flash}</div>
-    <form class="line-form">
-      ${isKss ? `<label class="field-label">ใช้ LINE OA แบบไหน</label>
-      <select class="line-mode" aria-label="โหมด LINE OA"><option value="own"${shared ? '' : ' selected'}>OA ของบริษัทเอง</option><option value="shared"${shared ? ' selected' : ''}${v.shared_available || shared ? '' : ' disabled'}>OA กลางของ KSS (KSS จ่ายค่าข้อความ)${v.shared_available ? '' : ' — ยังไม่ได้ตั้งค่า'}</option></select>
-      <p class="helper-text">เปลี่ยนโหมดแล้วต้องผูกกลุ่มใหม่</p>` : ''}
-      ${shared ? `<div class="line-bind" role="status">${v.group_bound ? '<p class="helper-text">ผูกกลุ่มแล้ว ใช้ OA กลางของ KSS</p>' : `<p class="helper-text">1) เชิญบอท KSS เข้ากลุ่ม LINE ของผู้บริหาร 2) พิมพ์ในกลุ่ม: <strong>ผูก ${esc(v.bind_code)}</strong> (ใช้ได้ครั้งเดียว หมดอายุ ${esc(fmtDateTime(v.bind_expires))})</p>`}</div>` : `
-      <label class="field-label">Webhook URL (ใส่ใน LINE Developers → Messaging API)</label>
-      <input type="text" readonly class="line-webhook" value="${esc(v.webhook_url)}" aria-label="Webhook URL">
-      <label class="field-label">Channel secret ${v.has_secret ? `<span class="muted">(บันทึกแล้ว ${esc(v.secret_hint)})</span>` : ''}</label>
-      <input type="password" class="line-secret" autocomplete="off" placeholder="${v.has_secret ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'Channel secret'}" aria-label="Channel secret">
-      <label class="field-label">Channel access token (long-lived) ${v.has_token ? `<span class="muted">(บันทึกแล้ว ${esc(v.token_hint)})</span>` : ''}</label>
-      <input type="password" class="line-token" autocomplete="off" placeholder="${v.has_token ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'Channel access token'}" aria-label="Channel access token">`}
-      <label class="check-row"><input type="checkbox" class="line-enabled" ${v.enabled ? 'checked' : ''}> ส่งสรุปอัตโนมัติทุกวัน 08:30 (เรื่องใหม่หรือแย่ลง + ตัวเลขรายวันที่เลือกด้านล่าง)</label>
+    <p class="status-line"><span class="dot ${v.ready && activeGroups && v.enabled ? 'dot-good' : 'dot-off'}" aria-hidden="true"></span> ${esc(state)}${v.last_sent_at ? ` · ส่งล่าสุด ${esc(fmtDateTime(v.last_sent_at))}` : ''}</p>
+    ${lineQuotaHtml(v)}
+    <div class="line-msg" role="status">${flash}</div>
+
+    <h3 class="pos-h3">กลุ่ม LINE ที่ผูกไว้ (${v.groups.length})</h3>
+    ${v.groups.length ? v.groups.map((g) => lineGroupHtml(g, v)).join('') : '<p class="helper-text">ยังไม่มีกลุ่ม</p>'}
+
+    <section class="line-add">
+      <h3 class="pos-h3">เพิ่มกลุ่ม</h3>
+      <div class="line-add-row">
+        ${usable.length > 1 ? `<select class="line-add-bot" aria-label="เลือกบอท">${usable.map((b) => `<option value="${b.id}">${esc(b.name)}</option>`).join('')}</select>` : ''}
+        <input type="text" class="line-add-label" maxlength="80" placeholder="ชื่อกลุ่ม เช่น สาขาบางนา (ไม่บังคับ)" aria-label="ชื่อกลุ่มที่จะเพิ่ม">
+        <button type="button" class="btn small primary line-add-btn" ${addDisabledWhy ? 'disabled' : ''}>+ เพิ่มกลุ่ม (ขอรหัส)</button>
+      </div>
+      ${addDisabledWhy ? `<p class="helper-text">${esc(addDisabledWhy)}</p>` : ''}
+      ${v.codes.length ? `<div class="line-codes">${v.codes.map((c) => `<div class="line-code" data-code="${esc(c.code)}">
+        <div><b class="line-code-text">ผูก ${esc(c.code)}</b> <span class="muted">${c.label ? `สำหรับ "${esc(c.label)}" · ` : ''}บอท ${esc(c.bot_name)} · ใช้ได้ครั้งเดียว หมดอายุ ${esc(fmtDateTime(c.expires))}</span></div>
+        <ol class="helper-text"><li>เชิญบอท "${esc(c.bot_name)}" เข้ากลุ่ม LINE ที่ต้องการ</li><li>พิมพ์ในกลุ่ม: <b>ผูก ${esc(c.code)}</b></li></ol>
+        <div class="btn-row"><button type="button" class="btn small ghost code-copy">คัดลอกข้อความ</button><button type="button" class="btn small ghost code-revoke">ยกเลิกรหัส</button></div>
+      </div>`).join('')}</div>` : ''}
+    </section>
+
+    <form class="line-form line-company-form">
+      <h3 class="pos-h3">ตั้งค่าทั้งบริษัท</h3>
+      ${isKss ? `<label class="line-cap">เพดานข้อความต่อเดือนบน OA กลาง <input type="number" min="1" class="line-cap-input" value="${esc(((v.quota.bots.find((b) => b.kind === 'central') || {}).limit) || '')}"> ข้อความ <span class="muted">(เฉพาะ KSS ปรับได้ — ถึงเพดานแล้วหยุดส่งทั้งหมด)</span></label>` : ''}
+      <label class="check-row"><input type="checkbox" class="line-enabled" ${v.enabled ? 'checked' : ''}> ส่งสรุปอัตโนมัติทุกวัน 08:30 ไปทุกกลุ่มที่เปิดไว้ (เรื่องใหม่หรือแย่ลง + ตัวเลขรายวันที่เลือกด้านล่าง)</label>
       <fieldset class="line-watchers">
         <legend>ตัวเตือนที่ส่งเข้า LINE</legend>
         ${(v.watchers || []).map((w) => `
@@ -1514,7 +1622,7 @@ async function renderLinePanel(container, companyId, flash = '') {
             ${'min_impact' in w.defaults ? `<label class="w-num">และจ่ายเกินอย่างน้อย ฿<input type="number" min="0" step="50" class="w-min" value="${esc(w.min_impact)}"></label>` : ''}
             ${'days' in w.defaults ? `<label class="w-num">ค้างเกิน <input type="number" min="1" step="1" class="w-days" value="${esc(w.days)}"> วัน</label>` : ''}
           </div>`).join('')}
-        <p class="helper-text">เกณฑ์ชุดเดียวกันใช้กับ widget ตัวเตือนบน Dashboard ตัวเลขในการ์ด LINE จึงตรงกับหน้าจอ</p>
+        <p class="helper-text">เกณฑ์ชุดเดียวกันใช้กับ widget ตัวเตือนบน Dashboard ตัวเลขในการ์ด LINE จึงตรงกับหน้าจอ ตัวเตือนที่ปิดตรงนี้จะไม่ส่งเข้ากลุ่มไหนเลย</p>
       </fieldset>
       <fieldset class="line-watchers line-summaries">
         <legend>สรุปตัวเลขรายวัน (ส่งพร้อมสรุปตอน 08:30)</legend>
@@ -1523,50 +1631,141 @@ async function renderLinePanel(container, companyId, flash = '') {
             <input type="checkbox" class="s-pick" value="${esc(s.key)}" ${s.selected ? 'checked' : ''} ${s.available ? '' : 'disabled'}>
             <span>${esc(s.name)} <span class="muted">· ${esc(s.desc)}</span>${s.available ? '' : ' <br><span class="sum-off-note">ยังไม่มี widget นี้ในแดชบอร์ด — เพิ่ม widget ก่อนจึงจะเลือกได้</span>'}</span>
           </label>`).join('')}
-        <p class="helper-text">ตัวเลขคำนวณจากข้อมูลเดียวกับ widget บนแดชบอร์ด ถ้าไม่มีแดชบอร์ดไหนใช้ widget ของหัวข้อนั้น หัวข้อจะเป็นสีเทาและไม่ถูกส่ง ส่งวันละครั้ง · <b>ทุกคนในกลุ่ม LINE เห็นตัวเลขรวมทุกสาขา</b> จึงไม่ควรเลือกหัวข้อที่ไม่อยากให้ทั้งกลุ่มเห็น</p>
+        <p class="helper-text">ตัวเลขคำนวณจากข้อมูลเดียวกับ widget บนแดชบอร์ด ส่งวันละครั้ง · <b>ทุกคนในกลุ่มที่รับตัวเลขรายวันเห็นตัวเลขรวมทุกสาขา</b> กลุ่มที่จำกัดสาขาจะไม่ได้รับส่วนนี้</p>
       </fieldset>
       <div class="btn-row">
-        <button type="submit" class="btn small primary">บันทึก</button>
-        <button type="button" class="btn small ghost line-test" ${v.ready && v.group_bound ? '' : 'disabled'}>ส่งข้อความทดสอบ</button>
-        <button type="button" class="btn small ghost line-send" ${v.ready && v.group_bound ? '' : 'disabled'}>ส่งสรุปตอนนี้</button>
-        ${v.group_bound ? '<button type="button" class="btn small danger line-unbind">ยกเลิกการผูกกลุ่ม</button>' : ''}
+        <button type="submit" class="btn small primary">บันทึกการตั้งค่าบริษัท</button>
+        <button type="button" class="btn small ghost line-send" ${v.ready ? '' : 'disabled'} title="${v.ready ? '' : 'ต้องผูกกลุ่มและมีบอทที่พร้อมส่งก่อน'}">ส่งสรุปตอนนี้ (ทุกกลุ่ม)</button>
+        <button type="button" class="btn small ghost line-test-all" ${v.ready ? '' : 'disabled'}>ส่งข้อความทดสอบ (ทุกกลุ่ม)</button>
       </div>
-    </form>`;
-  const show = (html) => { container.querySelector('.line-msg').innerHTML = html; };
-  container.querySelector('.line-form').addEventListener('submit', async (e) => {
+    </form>
+    ${isKss ? lineBotAdminHtml(v) : ''}`;
+
+  const show = (html) => { container.querySelector('.line-msg').innerHTML = html; container.querySelector('.line-msg').scrollIntoView({ block: 'nearest' }); };
+  const again = (ok) => renderLinePanel(container, companyId, `<div class="ok-msg">${ok}</div>`);
+  const fail = (err) => show(`<div class="error-msg">${esc(err.message)}</div>`);
+  const json = (method, path, body) => api(`/api/line/companies/${companyId}${path}`, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  // A button that does something it cannot take back asks twice.
+  const sure = (btn, label, fn) => {
+    if (!btn) return;
+    const orig = btn.textContent;
+    let armed = null;
+    btn.addEventListener('click', async () => {
+      if (!armed) { btn.textContent = label; armed = setTimeout(() => { armed = null; btn.textContent = orig; }, 5000); return; }
+      clearTimeout(armed); armed = null; btn.disabled = true;
+      try { await fn(); } catch (err) { btn.disabled = false; btn.textContent = orig; fail(err); }
+    });
+  };
+  const act = (btn, fn) => { if (btn) btn.addEventListener('click', async () => { btn.disabled = true; try { await fn(); } catch (err) { fail(err); } btn.disabled = false; }); };
+
+  // Company-wide settings.
+  container.querySelector('.line-company-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     try {
-      await api(`/api/line/companies/${companyId}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          ...(container.querySelector('.line-mode') && container.querySelector('.line-mode').value !== (shared ? 'shared' : 'own') ? { mode: container.querySelector('.line-mode').value } : {}),
-          channel_secret: container.querySelector('.line-secret') ? container.querySelector('.line-secret').value : '',
-          access_token: container.querySelector('.line-token') ? container.querySelector('.line-token').value : '',
-          enabled: container.querySelector('.line-enabled').checked,
-          summary: [...container.querySelectorAll('.s-pick:checked')].map((x) => x.value),
-          watch: Object.fromEntries([...container.querySelectorAll('.watcher-row')].map((row) => {
-            const o = { line: row.querySelector('.w-line').checked };
-            const t = row.querySelector('.w-threshold'), m = row.querySelector('.w-min');
-            if (t) o.threshold = Number(t.value);
-            if (m) o.min_impact = Number(m.value);
-            const d = row.querySelector('.w-days');
-            if (d) o.days = Number(d.value);
-            return [row.dataset.k, o];
-          })),
-        }),
+      await json('PUT', '', {
+        enabled: container.querySelector('.line-enabled').checked,
+        ...(container.querySelector('.line-cap-input') && container.querySelector('.line-cap-input').value ? { monthly_quota: Number(container.querySelector('.line-cap-input').value) } : {}),
+        summary: [...container.querySelectorAll('.s-pick:checked')].map((x) => x.value),
+        watch: Object.fromEntries([...container.querySelectorAll('.watcher-row')].map((row) => {
+          const o = { line: row.querySelector('.w-line').checked };
+          const t = row.querySelector('.w-threshold'), m = row.querySelector('.w-min'), d = row.querySelector('.w-days');
+          if (t) o.threshold = Number(t.value);
+          if (m) o.min_impact = Number(m.value);
+          if (d) o.days = Number(d.value);
+          return [row.dataset.k, o];
+        })),
       });
-      renderLinePanel(container, companyId, '<div class="ok-msg">บันทึกแล้ว</div>');
-    } catch (err) {
-      show(`<div class="error-msg">${esc(err.message)}</div>`);
-    }
+      again('บันทึกการตั้งค่าบริษัทแล้ว');
+    } catch (err) { fail(err); }
   });
-  const act = (sel, fn) => { const b = container.querySelector(sel); if (b) b.addEventListener('click', async () => { b.disabled = true; try { await fn(); } catch (err) { show(`<div class="error-msg">${esc(err.message)}</div>`); } b.disabled = false; }); };
-  act('.line-test', async () => { await api(`/api/line/companies/${companyId}/test`, { method: 'POST', body: '{}' }); show('<div class="ok-msg">ส่งข้อความทดสอบแล้ว — ดูในกลุ่ม LINE</div>'); });
-  act('.line-send', async () => {
-    const r = await api(`/api/line/companies/${companyId}/send`, { method: 'POST', body: JSON.stringify({ force: true }) });
-    show(`<div class="ok-msg">${r.sent ? (r.count ? `ส่งแล้ว ${r.count} เรื่อง` : 'ส่งแล้ว: ไม่มีเรื่องผิดปกติ') : esc(r.reason || 'ไม่ได้ส่ง')}</div>`);
+  act(container.querySelector('.line-send'), async () => {
+    const r = await json('POST', '/send', { force: true });
+    const per = (r.groups || []).map((x) => `${esc(x.label || 'กลุ่ม')}: ${x.sent ? (x.count ? `ส่ง ${x.count} เรื่อง` : 'ส่งแล้ว (ไม่มีเรื่องผิดปกติ)') : esc(x.reason || 'ไม่ได้ส่ง')}`);
+    show(`<div class="${r.sent ? 'ok-msg' : 'warn-msg'}">${per.length ? per.join('<br>') : esc(r.reason || 'ไม่ได้ส่ง')}</div>`);
   });
-  act('.line-unbind', async () => { await api(`/api/line/companies/${companyId}/group`, { method: 'DELETE' }); renderLinePanel(container, companyId, '<div class="ok-msg">ยกเลิกการผูกกลุ่มแล้ว — เชิญบอทเข้ากลุ่มใหม่ได้</div>'); });
+  act(container.querySelector('.line-test-all'), async () => { await json('POST', '/test', {}); again('ส่งข้อความทดสอบแล้ว — ดูในกลุ่ม LINE'); });
+
+  // Adding a group: ask for a code, then the code is shown with the two steps.
+  act(container.querySelector('.line-add-btn'), async () => {
+    const bot = container.querySelector('.line-add-bot');
+    await json('POST', '/codes', { bot_id: bot ? Number(bot.value) : undefined, label: container.querySelector('.line-add-label').value });
+    renderLinePanel(container, companyId, '<div class="ok-msg">ได้รหัสแล้ว — เชิญบอทเข้ากลุ่มแล้วพิมพ์รหัสในกลุ่มตามขั้นตอนด้านล่าง กลุ่มจะโผล่ในรายการนี้เมื่อผูกสำเร็จ (รีเฟรชหน้านี้ได้)</div>');
+  });
+  container.querySelectorAll('.line-code').forEach((box) => {
+    const code = box.dataset.code;
+    act(box.querySelector('.code-copy'), async () => {
+      const t = `ผูก ${code}`;
+      try { await navigator.clipboard.writeText(t); show('<div class="ok-msg">คัดลอกแล้ว วางในกลุ่ม LINE ได้เลย</div>'); }
+      catch (e) { const r = document.createRange(); r.selectNodeContents(box.querySelector('.line-code-text')); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); show('<div class="warn-msg">คัดลอกอัตโนมัติไม่ได้ — เลือกข้อความให้แล้ว กด Ctrl+C / คัดลอกได้เลย</div>'); }
+    });
+    act(box.querySelector('.code-revoke'), async () => { await json('DELETE', `/codes/${encodeURIComponent(code)}`); again('ยกเลิกรหัสแล้ว'); });
+  });
+
+  // One group's settings.
+  container.querySelectorAll('.line-group').forEach((box) => {
+    const gid = box.dataset.gid;
+    const scopeSome = () => box.querySelector('.lg-scope-r[value="some"]').checked;
+    const syncScope = () => {
+      box.querySelector('.lg-branches').hidden = !scopeSome();
+      const n = box.querySelector('.lg-numbers');
+      n.disabled = scopeSome();
+      if (scopeSome()) n.checked = false;
+    };
+    box.querySelectorAll('.lg-scope-r').forEach((r) => r.addEventListener('change', syncScope));
+    act(box.querySelector('.lg-save'), async () => {
+      const w = [...box.querySelectorAll('.lg-w:checked')].map((x) => x.value);
+      if (!w.length) throw new Error('เลือกตัวเตือนที่กลุ่มนี้รับอย่างน้อย 1 อย่าง (หรือปิด "ส่งแจ้งเตือนเข้ากลุ่มนี้")');
+      const b = scopeSome() ? [...box.querySelectorAll('.lg-b:checked')].map((x) => x.value) : [];
+      if (scopeSome() && !b.length) throw new Error('เลือกสาขาอย่างน้อย 1 สาขา หรือเลือก "ทุกสาขา"');
+      await json('PUT', `/groups/${gid}`, {
+        label: box.querySelector('.lg-label').value, enabled: box.querySelector('.lg-enabled').checked,
+        watchers: w.length === (v.watchers || []).length ? null : w, branches: scopeSome() ? b : null,
+        min_severity: box.querySelector('.lg-sev').value, numbers: box.querySelector('.lg-numbers').checked,
+      });
+      again(`บันทึกกลุ่ม "${esc(box.querySelector('.lg-label').value || 'กลุ่ม')}" แล้ว`);
+    });
+    act(box.querySelector('.lg-test'), async () => { await json('POST', `/groups/${gid}/test`, {}); show('<div class="ok-msg">ส่งข้อความทดสอบแล้ว — ดูในกลุ่ม LINE (นับเป็นข้อความตามจำนวนคนในกลุ่ม)</div>'); });
+    sure(box.querySelector('.lg-remove'), 'กดอีกครั้งเพื่อลบ (ต้องผูกใหม่ด้วยรหัสถ้าจะกลับมา)', async () => { await json('DELETE', `/groups/${gid}`); again('ลบกลุ่มแล้ว — บอทยังอยู่ในกลุ่ม LINE ให้เอาบอทออกเองถ้าไม่ต้องการ'); });
+  });
+
+  // KSS only: the bots.
+  container.querySelectorAll('.bot-edit').forEach((b) => b.addEventListener('click', () => { const row = b.closest('tr').nextElementSibling; row.hidden = !row.hidden; }));
+  container.querySelectorAll('.bot-edit-form').forEach((f) => {
+    const bid = f.dataset.bid;
+    act(f.querySelector('.be-save'), async () => {
+      await json('PUT', `/bots/${bid}`, { name: f.querySelector('.be-name').value, monthly_quota: Number(f.querySelector('.be-quota').value), active: f.querySelector('.be-active').checked, channel_secret: f.querySelector('.be-secret').value, access_token: f.querySelector('.be-token').value });
+      again('บันทึกบอทแล้ว');
+    });
+    sure(f.querySelector('.be-remove'), 'กดอีกครั้งเพื่อลบบอท', async () => { await json('DELETE', `/bots/${bid}`); again('ลบบอทแล้ว'); });
+  });
+  act(container.querySelector('.ba-save'), async () => {
+    await json('POST', '/bots', { name: container.querySelector('.ba-name').value, monthly_quota: Number(container.querySelector('.ba-quota').value), channel_secret: container.querySelector('.ba-secret').value, access_token: container.querySelector('.ba-token').value });
+    again('เพิ่มบอทแล้ว — นำ Webhook URL ในตารางไปใส่ใน LINE Developers แล้วกด Verify จากนั้นขอรหัสผูกกลุ่มได้เลย');
+  });
+}
+
+// KSS-wide: every bot and every company against its quota, what to raise before it bites.
+async function renderLineOverview(main) {
+  main.innerHTML = '<h1 class="admin-h1">LINE บอทและโควตา</h1><div class="line-overview"><p class="muted">กำลังโหลด…</p></div>';
+  const box = main.querySelector('.line-overview');
+  let o;
+  try { o = await api('/api/line/shared'); } catch (err) { box.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`; return; }
+  const chip = (lvl) => (lvl === 'ok' ? '' : `<span class="line-chip lvl-${esc(lvl)}">${LINE_LEVEL_TEXT[lvl]}</span>`);
+  box.innerHTML = `
+    ${o.central_configured ? '' : '<div class="warn-msg" role="status"><b>OA กลางยังไม่ได้ตั้งค่า</b> — ใส่ LINE_CHANNEL_SECRET, LINE_CHANNEL_ACCESS_TOKEN, LINE_MONTHLY_QUOTA ใน Railway Variables แล้วตั้ง Webhook {PUBLIC_BASE_URL}/api/webhooks/line ใน LINE Developers</div>'}
+    ${o.warnings.length ? `<div class="${o.warnings.some((w) => w.level === 'full') ? 'error-msg' : 'warn-msg'}" role="alert"><b>ต้องดูแล ${o.warnings.length} รายการ</b><ul>${o.warnings.map((w) => `<li>${w.type === 'bot' ? 'บอท' : 'บริษัท'} ${esc(w.name)} — ${LINE_LEVEL_TEXT[w.level]} (${nTh(w.used)} / ${nTh(w.limit)})</li>`).join('')}</ul></div>` : '<p class="helper-text">เดือน ' + esc(o.month) + ': ไม่มีบอทหรือบริษัทไหนใกล้เพดานโควตา</p>'}
+    <section class="admin-card"><h2>บอท (โควตาตามแพ็กเกจ LINE OA ของแต่ละบอท)</h2>
+      <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
+        <td>${esc(b.name)}</td><td>${b.kind === 'central' ? 'ทุกบริษัท' : esc(b.company_name)}</td><td>${b.ready ? 'พร้อมส่ง' : b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}</td>
+        <td class="num">${b.groups}</td><td class="num">${nTh(b.used)} (${b.pct}%)</td><td class="num">${nTh(b.limit)}</td><td>${chip(b.level)}</td></tr>`).join('')}</tbody></table></div>
+    </section>
+    <section class="admin-card"><h2>บริษัท (ข้อความ LINE เดือนนี้ — เพดานต่อบริษัทใช้กับ OA กลาง)</h2>
+      ${o.companies.length ? `<div class="table-scroll"><table class="mini-table"><thead><tr><th>บริษัท</th><th class="num">กลุ่ม</th><th class="num">ข้อความทั้งหมด</th><th class="num">บน OA กลาง</th><th class="num">เพดานบริษัท</th><th></th><th></th></tr></thead><tbody>${o.companies.map((c) => `<tr data-id="${c.id}">
+        <td>${esc(c.name)}</td><td class="num">${c.groups}</td><td class="num">${nTh(c.messages)}</td><td class="num">${nTh(c.central_used)} (${c.pct}%)</td><td class="num">${nTh(c.cap)}</td><td>${chip(c.level)}</td>
+        <td><button type="button" class="btn small ghost lo-open">เปิด</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="helper-text">ยังไม่มีบริษัทที่ผูกกลุ่ม LINE</p>'}
+      <p class="helper-text">เปิดบริษัทเพื่อปรับเพดานข้อความของบริษัทนั้น (แท็บ LINE) · ตัวเลขนี้ใช้ออกใบแจ้งหนี้ค่าข้อความได้</p>
+    </section>`;
+  box.querySelectorAll('.lo-open').forEach((b) => b.addEventListener('click', () => { adminState.selected = { type: 'company', id: Number(b.closest('tr').dataset.id), tab: 'line' }; renderAdminMain(); }));
 }
 
 // ---------- Branch purchase audit: FMH customer ↔ POS branch ----------

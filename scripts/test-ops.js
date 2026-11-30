@@ -74,13 +74,20 @@ function session() {
   await pool.query(`INSERT INTO pos_uploads (company_id, filename, date_to) VALUES (?, 'future.csv', CURDATE() + INTERVAL 5 DAY)`, [C]);
   check('future end date never gives a negative age', !/-\d+ วัน/.test((await kss('GET', `/api/health?company_id=${C}`)).json.checks.find((c) => c.key === 'pos').detail));
 
-  // LINE: limit and month agree with lib/line.js (null monthly_quota falls back to 300)
-  await pool.query(`INSERT INTO company_line (company_id, webhook_key, access_token_enc, enabled, group_id, quota_used, quota_month, monthly_quota) VALUES (?, 'opstest-wk', 'x', 1, 'g', 290, DATE_FORMAT(NOW() + INTERVAL 7 HOUR, '%Y-%m'), 0)`, [A]);
+  // LINE: the company's cap on the shared bot (0/null falls back to 300) and the month agree with lib/lineBots.js
+  const month = (await pool.query(`SELECT DATE_FORMAT(NOW() + INTERVAL 7 HOUR, '%Y-%m') AS m`))[0][0].m;
+  await pool.query(`INSERT INTO company_line (company_id, webhook_key, enabled, monthly_quota) VALUES (?, 'opstest-wk', 1, 0)`, [A]);
+  const central = await require('../lib/lineBots').central();
+  const [gi] = await pool.query(`INSERT INTO line_groups (company_id, bot_id, group_id, label) VALUES (?, ?, 'Gopstest', 'ops')`, [A, central.id]);
+  await pool.query(`INSERT INTO line_usage_group (month, line_group_id, bot_id, company_id, messages) VALUES (?, ?, ?, ?, 290)`, [month, gi.insertId, central.id, A]);
   const ln = (await kss('GET', `/api/health?company_id=${A}`)).json.checks.find((c) => c.key === 'line');
   check('LINE quota 0 falls back to 300 and warns at 290', ln.state === 'warn' && /290\/300/.test(ln.detail), JSON.stringify(ln));
   check('LINE warning says which alerts stop', /ตัวเตือน/.test(ln.fix));
-  await pool.query(`UPDATE company_line SET quota_used = 300 WHERE company_id = ?`, [A]);
-  check('LINE full says what stops', /ตัวเตือน/.test((await kss('GET', `/api/health?company_id=${A}`)).json.checks.find((c) => c.key === 'line').fix));
+  await pool.query(`UPDATE line_usage_group SET messages = 300 WHERE line_group_id = ?`, [gi.insertId]);
+  const full = (await kss('GET', `/api/health?company_id=${A}`)).json.checks.find((c) => c.key === 'line');
+  check('LINE full says what stops', full.state === 'bad' && /ตัวเตือน/.test(full.fix), JSON.stringify(full));
+  await pool.query(`DELETE FROM line_usage_group WHERE line_group_id = ?`, [gi.insertId]);
+  await pool.query(`DELETE FROM line_groups WHERE id = ?`, [gi.insertId]);
 
   // reset the fixtures the queue checks rely on
   await pool.query(`DELETE FROM company_line WHERE company_id = ?`, [A]);

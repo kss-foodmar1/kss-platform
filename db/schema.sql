@@ -411,6 +411,94 @@ CREATE TABLE IF NOT EXISTS line_usage (
   FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4;
 
+-- LINE bots (lib/lineBots.js). KSS owns every bot. 'central' = the one shared Official Account
+-- (keys in env LINE_CHANNEL_SECRET / LINE_CHANNEL_ACCESS_TOKEN, never here; its plan quota is env
+-- LINE_MONTHLY_QUOTA). 'special' = an extra OA KSS opened for one company that wants its own name or
+-- picture (keys encrypted here, quota = that OA's plan, company_id = the company it serves).
+CREATE TABLE IF NOT EXISTS line_bots (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  kind VARCHAR(8) NOT NULL DEFAULT 'special',
+  company_id INT NULL,
+  name VARCHAR(80) NOT NULL,
+  channel_secret_enc TEXT NULL,
+  access_token_enc TEXT NULL,
+  webhook_key VARCHAR(40) NOT NULL UNIQUE,
+  monthly_quota INT NOT NULL DEFAULT 300,
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  last_event_at TIMESTAMP NULL,
+  last_event_note VARCHAR(255) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_line_bots_company (company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- One row per LINE group a company has tied to a bot. What each group receives is its own:
+-- watchers (comma list, NULL = all), branches (JSON list, NULL = all), the lowest severity, and
+-- whether the company-wide daily numbers go there (never with a branch filter).
+CREATE TABLE IF NOT EXISTS line_groups (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  bot_id INT NOT NULL,
+  group_id VARCHAR(64) NOT NULL,
+  label VARCHAR(80) NOT NULL DEFAULT '',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  watchers VARCHAR(80) NULL,
+  branches TEXT NULL,
+  min_severity VARCHAR(8) NOT NULL DEFAULT 'กลาง',
+  numbers BOOLEAN NOT NULL DEFAULT TRUE,
+  members INT NULL,
+  summary_day CHAR(10) NULL,
+  last_sent_at TIMESTAMP NULL,
+  last_event_at TIMESTAMP NULL,
+  last_event_note VARCHAR(255) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_line_group (bot_id, group_id),
+  INDEX idx_line_groups_company (company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+  FOREIGN KEY (bot_id) REFERENCES line_bots(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- A code a company's admin asks for to add one more group: typed in the group as "ผูก <รหัส>",
+-- one use, a few days. The code is the primary key, so two companies can never hold the same one.
+CREATE TABLE IF NOT EXISTS line_bind_codes (
+  code VARCHAR(16) NOT NULL PRIMARY KEY,
+  company_id INT NOT NULL,
+  bot_id INT NOT NULL,
+  label VARCHAR(80) NOT NULL DEFAULT '',
+  expires TIMESTAMP NOT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_line_codes_company (company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+  FOREIGN KEY (bot_id) REFERENCES line_bots(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- What each group has already been told: a finding goes to a group again only when it is new or
+-- worse for THAT group (sent_on = Bangkok date it went out, to tell a finding that came back).
+CREATE TABLE IF NOT EXISTS line_group_sent (
+  line_group_id INT NOT NULL,
+  watcher VARCHAR(20) NOT NULL,
+  finding_key VARCHAR(191) NOT NULL,
+  sig VARCHAR(64) NOT NULL,
+  sent_on CHAR(10) NOT NULL,
+  PRIMARY KEY (line_group_id, watcher, finding_key),
+  FOREIGN KEY (line_group_id) REFERENCES line_groups(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Messages sent, per month and group (a push to a group counts once per member). The base of the
+-- per-bot quota, each company's cap on the central bot, and what KSS bills. No foreign key to the
+-- group: the count stays after a group is removed.
+CREATE TABLE IF NOT EXISTS line_usage_group (
+  month CHAR(7) NOT NULL,
+  line_group_id INT NOT NULL,
+  bot_id INT NOT NULL,
+  company_id INT NOT NULL,
+  messages INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (month, line_group_id),
+  INDEX idx_usage_bot (month, bot_id),
+  INDEX idx_usage_company (month, company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
 -- Alert widgets (lib/alerts.js): one row per thing a watcher found, kept while
 -- it lasts and 14 days after. sig = how bad it is now; sent_sig = how bad it
 -- was when last sent to LINE, so only new or worse findings are sent again.

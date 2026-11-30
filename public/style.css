@@ -626,6 +626,41 @@ html.login-hero-on #login-screen > .login-card { flex: 0 0 400px; max-width: 400
 .line-watchers .watcher-row .check-row { margin-top: 0; }
 .line-watchers .w-num { font-size: 12px; display: inline-flex; gap: 4px; align-items: center; }
 .line-watchers .w-num input { width: 72px; }
+.line-panel-wide, .line-group, .line-add, .line-quota { max-width: 640px; }
+.line-group { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 10px 0; background: var(--surface); }
+.line-group-head { display: flex; gap: 8px; align-items: center; }
+.line-group-head .lg-label { flex: 1; min-width: 0; font-weight: 600; box-sizing: border-box; }
+.line-group .check-row, .line-add .check-row, .bot-edit-form .check-row, .line-watchers .check-row { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; margin-top: 8px; }
+.line-group .btn-row, .line-code .btn-row, .bot-edit-form .btn-row, .bot-add-form .btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.line-group .lg-scope { margin-top: 8px; }
+.line-group .lg-branches { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0 12px; padding: 4px 0 8px 24px; }
+.line-group .lg-numbers-row { margin-top: 10px; }
+.line-add-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.line-add-row input { flex: 1 1 220px; min-width: 0; box-sizing: border-box; }
+.line-code { border: 1px dashed var(--line-strong); border-radius: 10px; padding: 10px 14px; margin-top: 10px; }
+.line-code-text { font-size: 18px; letter-spacing: .06em; font-variant-numeric: tabular-nums; }
+.line-code ol { margin: 6px 0 0; padding-left: 20px; }
+.line-bar-row { margin: 8px 0; }
+.line-bar-text { font-size: 12.5px; margin-bottom: 4px; }
+.line-bar { height: 8px; border-radius: 99px; background: var(--line-soft); overflow: hidden; }
+.line-bar-fill { display: block; height: 100%; border-radius: 99px; background: var(--status-good); }
+.line-bar-fill.lvl-warn { background: var(--amber); }
+.line-bar-fill.lvl-high, .line-bar-fill.lvl-full { background: var(--danger); }
+.line-chip { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 99px; }
+.line-chip.lvl-warn { background: var(--amber-soft); color: var(--amber-ink); border: 1px solid var(--amber-line); }
+.line-chip.lvl-high, .line-chip.lvl-full { background: var(--danger-soft); color: var(--danger-ink); border: 1px solid var(--danger-line); }
+.line-bots .mini-table td { vertical-align: top; }
+.line-bots .line-webhook { width: 100%; min-width: 220px; box-sizing: border-box; font-size: 12px; color: var(--muted); }
+.bot-edit-form, .bot-add-form { display: flex; flex-direction: column; gap: 4px; max-width: 480px; padding: 6px 0; }
+.bot-edit-form .field-label, .bot-add-form .field-label { font-size: 12px; font-weight: 600; margin-top: 8px; }
+.bot-edit-form input[type="text"], .bot-edit-form input[type="password"], .bot-edit-form input[type="number"],
+.bot-add-form input { width: 100%; box-sizing: border-box; }
+.bot-add { margin-top: 10px; font-size: 13px; }
+.bot-add summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+.line-overview { max-width: 960px; }
+.line-overview .error-msg ul, .line-overview .warn-msg ul { margin: 6px 0 0; padding-left: 20px; }
+.line-cap { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; margin-top: 10px; }
+.line-cap input { width: 110px; }
 
 /* ---------- Self-serve: signup, trial banner, plans, lock, KSS review ---------- */
 .signup-cta { text-align: center; font-size: 13px; margin: 14px 0 0; color: var(--muted); }
@@ -1811,3 +1846,11 @@ td.num .par-flag { display: block; width: fit-content; margin: 2px 0 0 auto; }
 .mkt-row label { min-width: 0; max-width: 100%; }
 .marketing-kind select { max-width: 100%; }
 @media (max-width: 700px) { .mkt-row label { flex: 1 1 100%; } .marketing-kind .mkt-row select, .marketing-kind .mkt-row input[type=month] { width: 100%; } }
+
+/* LINE panel: spacing fixes found in the browser check */
+.line-group-head { margin-bottom: 8px; }
+.line-group .helper-text, .line-quota .helper-text { margin: 6px 0 4px; line-height: 1.5; }
+.line-group .lg-label, .line-add-row input, .line-cap input { padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.line-group .lg-sev { margin-left: 6px; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: inherit; }
+.line-group .w-num { display: flex; margin-top: 12px; font-size: 13px; }
+.line-group .lg-scope { margin-top: 10px; }
