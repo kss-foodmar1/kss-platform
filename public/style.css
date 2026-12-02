@@ -1883,3 +1883,5 @@ td.num .par-flag { display: block; width: fit-content; margin: 2px 0 0 auto; }
 .lt-about.compact { padding-left: 26px; }
 @media (max-width: 700px) { .lt-preview-btn { min-height: 44px; padding: 10px 0; } }
 .lp-bar.sev-none { background: var(--line-strong); } .sev-t-none { color: var(--muted); }
+.line-reset { border-color: var(--danger-line); }
+.line-reset h2 { color: var(--danger-ink); }

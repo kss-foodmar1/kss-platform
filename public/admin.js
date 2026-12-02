@@ -1826,6 +1826,12 @@ async function renderLineOverview(main) {
     <div class="line-msg" role="status" aria-live="polite"></div>
     ${o.central_configured ? '' : '<div class="warn-msg" role="status"><b>OA กลางยังไม่ได้ตั้งค่า</b> — ใส่ Channel secret และ Channel access token ในฟอร์มด้านล่าง แล้วนำ Webhook URL ไปใส่ใน LINE Developers</div>'}
     ${centralFormHtml(o.central)}
+    <section class="admin-card line-reset">
+      <h2>ล้างข้อมูล LINE ทั้งหมด</h2>
+      <p class="helper-text">ใช้ตอนเปลี่ยนไปใช้ OA ใหม่และอยากเริ่มใหม่หมด: ลบกลุ่มที่ผูกไว้ทุกบริษัท รหัสที่ยังไม่ใช้ บอทพิเศษทุกตัว คีย์และโควตาของ OA กลาง และตัวนับข้อความเดือนนี้ · การตั้งค่าของแต่ละบริษัท (เปิดส่ง เกณฑ์ตัวเตือน ตัวเลขรายวัน เพดาน) และตัวนับเดือนก่อน ๆ ยังอยู่ · ย้อนกลับไม่ได้ และบอทยังอยู่ในกลุ่ม LINE ต้องเชิญออกเอง</p>
+      <label class="field-label" for="lr-confirm">พิมพ์ <b>ล้างข้อมูล LINE</b> เพื่อยืนยัน</label>
+      <div class="line-add-row"><input id="lr-confirm" type="text" class="lr-confirm" autocomplete="off"><button type="button" class="btn small danger lr-go" disabled>ล้างข้อมูล LINE ทั้งหมด</button></div>
+    </section>
     ${o.warnings.length ? `<div class="${o.warnings.some((w) => w.level === 'full') ? 'error-msg' : 'warn-msg'}" role="alert"><b>ต้องดูแล ${o.warnings.length} รายการ</b><ul>${o.warnings.map((w) => `<li>${w.type === 'bot' ? 'บอท' : 'บริษัท'} ${esc(w.name)} — ${LINE_LEVEL_TEXT[w.level]} (${nTh(w.used)} / ${nTh(w.limit)})</li>`).join('')}</ul></div>` : '<p class="helper-text">เดือน ' + esc(o.month) + ': ไม่มีบอทหรือบริษัทไหนใกล้เพดานโควตา</p>'}
     <section class="admin-card"><h2>บอท (โควตาตามแพ็กเกจ LINE OA ของแต่ละบอท)</h2>
       <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th>ที่มาของตัวเลข</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
@@ -1848,6 +1854,16 @@ async function renderLineOverview(main) {
       await renderLineOverview(main);
       main.querySelector('.line-msg').innerHTML = '<div class="ok-msg">บันทึก OA กลางแล้ว — ถ้าเพิ่งใส่คีย์ ให้กด Verify ที่ Webhook ใน LINE Developers</div>';
     } catch (err) { btn.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
+  });
+  const lr = box.querySelector('.lr-confirm'), lrGo = box.querySelector('.lr-go');
+  lr.addEventListener('input', () => { lrGo.disabled = lr.value.trim() !== 'ล้างข้อมูล LINE'; });
+  lrGo.addEventListener('click', async () => {
+    lrGo.disabled = true;
+    try {
+      const r = await api('/api/line/reset', { method: 'POST', body: JSON.stringify({ confirm: lr.value.trim() }) });
+      await renderLineOverview(main);
+      main.querySelector('.line-msg').innerHTML = `<div class="ok-msg">ล้างข้อมูล LINE แล้ว: ลบ ${r.groups} กลุ่ม และบอทพิเศษ ${r.bots} ตัว — ใส่คีย์ OA ใหม่ในฟอร์มด้านบนได้เลย</div>`;
+    } catch (err) { lrGo.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
   });
   const copy = f.querySelector('.cf-copy');
   copy.addEventListener('click', async () => {

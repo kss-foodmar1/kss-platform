@@ -396,6 +396,9 @@ async function upgradeLineGroups() {
         botId = ins.insertId;
       } else continue;
     }
+    // The old columns are not read any more; clearing them makes this a one-time move, so a bot or
+    // group KSS deleted later is not recreated on the next boot.
+    await pool.query(`UPDATE company_line SET group_id = NULL, channel_secret_enc = NULL, access_token_enc = NULL WHERE company_id = ?`, [r.company_id]);
     if (!r.group_id) continue;
     const [g] = await pool.query(
       `INSERT IGNORE INTO line_groups (company_id, bot_id, group_id, label, members, summary_day, last_sent_at) VALUES (?, ?, ?, 'กลุ่มผู้บริหาร', ?, ?, ?)`,

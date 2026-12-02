@@ -274,6 +274,34 @@ const text = (s) => JSON.stringify(s.body.messages);
     }
   }
 
+  // ---- an old single-group binding moves once; a later boot does not bring a deleted bot back ----
+  {
+    const { execSync } = require('child_process');
+    const { encrypt } = require('../lib/crypto');
+    await pool.query(`UPDATE company_line SET mode = 'own', channel_secret_enc = ?, access_token_enc = ?, group_id = 'Glegacy-B', webhook_key = 'legacy-wk-b' WHERE company_id = ?`, [encrypt('legacy-secret'), encrypt('legacy-token'), B]);
+    execSync('node db/migrate.js', { env: process.env, stdio: 'ignore' });
+    const moved = (await groups.groupsOf(B)).find((g) => g.group_id === 'Glegacy-B');
+    const [[legacy]] = await pool.query(`SELECT group_id, channel_secret_enc FROM company_line WHERE company_id = ?`, [B]);
+    check('old binding moved to a special bot + group, old columns cleared', moved && moved.bot_kind === 'special' && !legacy.group_id && !legacy.channel_secret_enc, JSON.stringify({ moved: !!moved, legacy }));
+    await groups.removeGroup(B, moved.id); await bots.removeSpecial(B, moved.bot_id);
+    execSync('node db/migrate.js', { env: process.env, stdio: 'ignore' });
+    check('a deleted migrated bot is not recreated on the next boot', !(await groups.groupsOf(B)).some((g) => g.group_id === 'Glegacy-B') && (await bots.botsFor(B)).length === 1);
+  }
+
+  // ---- start LINE over (KSS) ----
+  {
+    await bots.updateCentral({ channel_secret: 'reset-secret', access_token: 'reset-token-9999', monthly_quota: 5000 });
+    await bots.addSpecial(A, { name: 'ก่อนล้าง', channel_secret: 's', access_token: 't', monthly_quota: 300 });
+    await groups.createCode(A, (await bots.central()).id, 'รหัสค้าง');
+    const r = await bots.resetAll();
+    const [[n]] = await pool.query(`SELECT (SELECT COUNT(*) FROM line_groups) g, (SELECT COUNT(*) FROM line_bind_codes) c, (SELECT COUNT(*) FROM line_group_sent) s, (SELECT COUNT(*) FROM line_bots WHERE kind = 'special') b, (SELECT COUNT(*) FROM line_usage_group WHERE month = ?) u`, [bots.monthOf()]);
+    const c1 = await bots.central();
+    check('reset: no groups, codes, delivery memory, special bots or this month\'s count left', r.groups >= 1 && r.bots >= 1 && !n.g && !n.c && !n.s && !n.b && !n.u, JSON.stringify({ r, n }));
+    check('reset: central bot kept but its keys and quota cleared (env fallback only)', c1 && !c1.channel_secret_enc && !c1.access_token_enc && !c1.quota_set && c1.monthly_quota === 300);
+    const [[cl]] = await pool.query(`SELECT enabled, watch_json FROM company_line WHERE company_id = ?`, [A]);
+    check('reset: company settings stay', cl && cl.enabled !== undefined);
+  }
+
   // cleanup
   alerts.evaluate = realEval; alerts.history = realHist;
   for (const id of [A, B]) {

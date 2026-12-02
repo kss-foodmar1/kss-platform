@@ -14,6 +14,7 @@
 //   PUT    /api/line/companies/:id/bots/:bid            KSS only: { name, monthly_quota, active, channel_secret, access_token }
 //   DELETE /api/line/companies/:id/bots/:bid            KSS only: remove a special bot that has no groups
 //   GET    /api/line/shared                             KSS only: every bot and company against its quota, and who is near the ceiling
+//   POST   /api/line/reset                              KSS only: { confirm: 'ล้างข้อมูล LINE' } remove every group, code, special bot, central keys and this month's count
 //   PUT    /api/line/central                            KSS only: { name, monthly_quota, channel_secret, access_token } the central OA
 //   POST   /api/webhooks/line                           LINE → us, the central bot (HMAC-signed)
 //   POST   /api/webhooks/line/:key                      LINE → us, a special bot (HMAC-signed)
@@ -50,6 +51,14 @@ const kssOnly = (req, res, next) => (isKss(req) ? next() : res.status(403).json(
 router.use(requireAuth);
 const sharedView = async (req) => ({ ...(await line.bots.overview()), central: line.bots.publicBot(await line.bots.central(), baseUrl(req), { kss: true }) });
 router.get('/shared', kssOnly, send(async (req, res) => res.json(await sharedView(req))));
+// Start LINE over (KSS only). The caller types the phrase, so a stray click cannot wipe it.
+const RESET_PHRASE = 'ล้างข้อมูล LINE';
+router.post('/reset', kssOnly, send(async (req, res) => {
+  if (!req.body || String(req.body.confirm || '').trim() !== RESET_PHRASE) return res.status(400).json({ error: `พิมพ์ "${RESET_PHRASE}" เพื่อยืนยัน` });
+  const r = await line.bots.resetAll();
+  console.warn(JSON.stringify({ event: 'line_reset', by: req.user.id, email: req.user.email, groups: r.groups, special_bots: r.bots, month: r.month, at: new Date().toISOString() }));
+  res.json({ ok: true, ...r, ...(await sharedView(req)) });
+}));
 // The central OA's keys and plan quota: KSS enters them here (encrypted), instead of Railway Variables.
 router.put('/central', kssOnly, send(async (req, res) => {
   const b = req.body || {};
