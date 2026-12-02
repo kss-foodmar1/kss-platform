@@ -10,11 +10,16 @@ const pool = require('../db/pool');
 let pass = 0, fail = 0;
 const check = (n, c, x = '') => { c ? pass++ : fail++; console.log(`${c ? 'PASS' : 'FAIL'}  ${n}${c ? '' : '  ' + x}`); };
 const sent = [];
+let lineQuota = null; // { value, used } to have the mock answer LINE's quota endpoints
+let full429 = false;  // the mock answers pushes with LINE's monthly-limit 429
 const mock = http.createServer((req, res) => {
   let b = '';
   req.on('data', (d) => (b += d));
   req.on('end', () => {
     sent.push({ url: req.url, auth: req.headers.authorization, body: b ? JSON.parse(b) : {} });
+    if (lineQuota && req.url === '/v2/bot/message/quota') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'limited', value: lineQuota.value })); }
+    if (lineQuota && req.url === '/v2/bot/message/quota/consumption') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ totalUsage: lineQuota.used })); }
+    if (full429 && req.url === '/v2/bot/message/push') { res.writeHead(429, { 'Content-Type': 'application/json' }); return res.end('{"message":"You have reached your monthly limit."}'); }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(req.url.includes('/members/count') ? '{"count":8}' : req.url.includes('/summary') ? '{"groupName":"กลุ่มจากไลน์"}' : '{}');
   });
@@ -242,6 +247,31 @@ const text = (s) => JSON.stringify(s.body.messages);
     await pool.query(`UPDATE line_bots SET channel_secret_enc = NULL, access_token_enc = NULL, quota_set = 0, monthly_quota = 300 WHERE kind = 'central'`);
     if (envQ === undefined) delete process.env.LINE_MONTHLY_QUOTA; else process.env.LINE_MONTHLY_QUOTA = envQ;
     check('back to env after the Admin values are cleared', bots.keysOf(await bots.central()).token === envT);
+  }
+
+  // ---- LINE's own count wins: the same OA may be used elsewhere ----
+  {
+    const g1 = (await groups.groupsOf(A)).find((g) => g.bot_id === central.id && g.enabled);
+    if (!g1) { check('quota from LINE: a central group to test with', false); } else {
+      const c0 = await bots.central();
+      lineQuota = { value: 300, used: 296 }; // LINE: 296 of 300 used, most of it not sent by this Dashboard
+      await bots.lineUsage(c0, { fresh: true });
+      const p = await bots.planOf(c0);
+      check('plan uses LINE\'s usage and ceiling when LINE answers', p.source === 'line' && p.used === 296 && p.limit === 300 && p.line_used === 296, JSON.stringify(p));
+      let e1 = null; try { await line.sendTest(A, g1.id); } catch (e) { e1 = e; }
+      check('no room by LINE\'s count: test refused before pushing, says other senders count', e1 && e1.status === 409 && /ส่งจากที่อื่น|ไม่พอ/.test(e1.message), e1 && e1.message);
+      const q = await bots.quotaOf(A);
+      const cb = q.bots.find((b) => b.kind === 'central');
+      check('company view shows LINE as the source and the Dashboard part', cb.source === 'line' && cb.pool_used === 296 && typeof cb.dashboard_used === 'number', JSON.stringify(cb));
+      // LINE says 429 although its count looked fine (another sender used the rest just now)
+      lineQuota = { value: 300, used: 10 }; await bots.lineUsage(c0, { fresh: true });
+      full429 = true;
+      let e2 = null; try { await line.sendTest(A, g1.id); } catch (e) { e2 = e; }
+      full429 = false;
+      check('LINE 429 "monthly limit": clear message, bot marked full', e2 && e2.status === 409 && /LINE แจ้งว่าโควตา/.test(e2.message) && (await bots.planOf(c0)).used >= 300, e2 && e2.message);
+      lineQuota = null; await bots.lineUsage(c0, { fresh: true });
+      check('LINE does not answer: back to the Dashboard\'s own count', (await bots.planOf(c0)).source === 'ours');
+    }
   }
 
   // cleanup

@@ -1561,6 +1561,11 @@ window.I18N_EN = {
     'ไม่พบชีตข้อมูลในไฟล์ Excel': 'No data sheet found in the Excel file',
     'เบราว์เซอร์นี้อ่านไฟล์ Excel ไม่ได้ — ใช้ Chrome, Edge หรือ Safari รุ่นใหม่ หรือ export เป็น CSV': 'This browser cannot read Excel files — use a recent Chrome, Edge or Safari, or export as CSV',
     'ยอดขายจากไฟล์ POS ของแต่ละสาขาในแต่ละวัน เห็นวันที่ยอดตกหรือสาขาที่ไม่ได้ส่งไฟล์': 'POS-file sales per branch per day — shows days sales dropped and branches that did not send a file',
+    "ตัวเลขจาก LINE": "figures from LINE",
+    "ยังถาม LINE ไม่ได้ ใช้ตัวเลขที่ Dashboard นับเอง": "LINE did not answer; using the Dashboard's own count",
+    "ที่มาของตัวเลข": "Source of figures",
+    "LINE นับจริง": "Counted by LINE",
+    "Dashboard นับเอง (LINE ไม่ตอบ)": "Dashboard's own count (LINE did not answer)",
     // ---- LINE topics: not received / supplier late / notes and previews ----
     "สาขายังไม่กดรับของ": "Outlets not yet receiving goods",
     "ซัพพลายเออร์อาจยังไม่ส่งของ": "Suppliers may not have delivered yet",

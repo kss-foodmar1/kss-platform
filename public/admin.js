@@ -1480,6 +1480,14 @@ const LINE_LEVEL_TEXT = { warn: 'ใกล้เต็ม', high: 'ใกล้�
 const LINE_SEVS = ['วิกฤต', 'สูง', 'กลาง'];
 const nTh = (n) => Number(n || 0).toLocaleString('th-TH');
 
+// Where the OA's numbers come from: LINE's own count (every sender of the OA) or, if LINE would not say, ours.
+function lineSourceNote(b) {
+  if (b.source === 'line') {
+    const other = Math.max(0, Number(b.line_used) - Number(b.dashboard_used));
+    return ` <span class="muted">· ตัวเลขจาก LINE${other ? ` (ส่งจากที่อื่นนอก Dashboard ${nTh(other)})` : ''}</span>`;
+  }
+  return ' <span class="muted">· ยังถาม LINE ไม่ได้ ใช้ตัวเลขที่ Dashboard นับเอง</span>';
+}
 function lineQuotaHtml(v) {
   const rows = (v.quota && v.quota.bots) || [];
   const worst = rows.filter((b) => b.level !== 'ok');
@@ -1493,7 +1501,7 @@ function lineQuotaHtml(v) {
       ? `${v.is_kss ? 'OA กลางของ KSS · โควตาบริษัทนี้' : 'โควตาข้อความเดือนนี้'}`
       : `บอท "${b.bot_name}"`;
     return `<div class="line-bar-row">
-      <div class="line-bar-text">${esc(label)}: ใช้ ${nTh(b.used)} / ${nTh(b.limit)} (${b.pct}%)${b.kind === 'central' && v.is_kss ? ` · ทั้งระบบ ${nTh(b.pool_used)} / ${nTh(b.pool_limit)}` : ''}</div>
+      <div class="line-bar-text">${esc(label)}: ใช้ ${nTh(b.used)} / ${nTh(b.limit)} (${b.pct}%)${b.kind === 'central' && v.is_kss ? ` · ทั้ง OA ${nTh(b.pool_used)} / ${nTh(b.pool_limit)}` : ''}${lineSourceNote(b)}</div>
       <div class="line-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, b.pct)}" aria-label="${esc(label)}"><span class="line-bar-fill lvl-${esc(b.level)}" style="width:${Math.min(100, b.pct)}%"></span></div>
     </div>`;
   }).join('');
@@ -1820,9 +1828,9 @@ async function renderLineOverview(main) {
     ${centralFormHtml(o.central)}
     ${o.warnings.length ? `<div class="${o.warnings.some((w) => w.level === 'full') ? 'error-msg' : 'warn-msg'}" role="alert"><b>ต้องดูแล ${o.warnings.length} รายการ</b><ul>${o.warnings.map((w) => `<li>${w.type === 'bot' ? 'บอท' : 'บริษัท'} ${esc(w.name)} — ${LINE_LEVEL_TEXT[w.level]} (${nTh(w.used)} / ${nTh(w.limit)})</li>`).join('')}</ul></div>` : '<p class="helper-text">เดือน ' + esc(o.month) + ': ไม่มีบอทหรือบริษัทไหนใกล้เพดานโควตา</p>'}
     <section class="admin-card"><h2>บอท (โควตาตามแพ็กเกจ LINE OA ของแต่ละบอท)</h2>
-      <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
+      <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th>ที่มาของตัวเลข</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
         <td>${esc(b.name)}</td><td>${b.kind === 'central' ? 'ทุกบริษัท' : esc(b.company_name)}</td><td>${b.ready ? 'พร้อมส่ง' : b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}</td>
-        <td class="num">${b.groups}</td><td class="num">${nTh(b.used)} (${b.pct}%)</td><td class="num">${nTh(b.limit)}</td><td>${chip(b.level)}</td></tr>`).join('')}</tbody></table></div>
+        <td class="num">${b.groups}</td><td class="num">${nTh(b.used)} (${b.pct}%)</td><td class="num">${nTh(b.limit)}</td><td>${b.source === 'line' ? `LINE นับจริง · Dashboard ส่ง ${nTh(b.dashboard_used)}` : (b.ready ? 'Dashboard นับเอง (LINE ไม่ตอบ)' : '-')}</td><td>${chip(b.level)}</td></tr>`).join('')}</tbody></table></div>
     </section>
     <section class="admin-card"><h2>บริษัท (ข้อความ LINE เดือนนี้ — เพดานต่อบริษัทใช้กับ OA กลาง)</h2>
       ${o.companies.length ? `<div class="table-scroll"><table class="mini-table"><thead><tr><th>บริษัท</th><th class="num">กลุ่ม</th><th class="num">ข้อความทั้งหมด</th><th class="num">บน OA กลาง</th><th class="num">เพดานบริษัท</th><th></th><th></th></tr></thead><tbody>${o.companies.map((c) => `<tr data-id="${c.id}">
