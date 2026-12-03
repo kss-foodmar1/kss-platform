@@ -1523,9 +1523,12 @@ function linePreviewRows(rows, rank) {
 }
 function linePreviewCard(name, rows, rank, caption, unit = 'เรื่อง') {
   const total = rank ? rows.reduce((t, r) => t + r.count + (r.weak || 0), 0) : rows.length;
+  // Same header as the real card: count, value, and the oldest when it counts days.
+  const value = rows.reduce((t, r) => t + (Number(r.baht) || 0), 0);
+  const oldest = rank ? Math.max(0, ...rows.map((r) => r.oldest || 0)) : Math.max(0, ...rows.map((r) => Number((String(r.meta || '').match(/ค้าง (\d+) วัน/) || [])[1]) || 0));
   // The card is the LINE message itself, which goes out in Thai: never half-translated (data-no-i18n).
   return `<figure class="lp-card"><figcaption class="lp-cap">${esc(caption)}</figcaption>
-    <div class="lp-head" data-no-i18n lang="th"><b>${esc(name)}</b><span class="lp-chip">${total} ${rank ? 'ใบ' : unit}</span></div>
+    <div class="lp-head" data-no-i18n lang="th"><b>${esc(name)}</b><span class="lp-chips"><span class="lp-chip">${total} ${rank ? 'ใบ' : unit}</span>${value ? `<span class="lp-chip">฿${nTh(value)}</span>` : ''}</span>${oldest ? `<span class="lp-old">เก่าสุด ${oldest} วัน</span>` : ''}</div>
     <div class="lp-body" data-no-i18n lang="th">${linePreviewRows(rows, rank)}</div></figure>`;
 }
 // compact: inside a group only the preview (what it shows is explained once, in the company settings).

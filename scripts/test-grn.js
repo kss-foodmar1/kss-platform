@@ -65,6 +65,9 @@ const execText = JSON.stringify(exec);
 check('executives card ranks branches, due-date POs shown apart', /1\. สาขา สยาม/.test(execText) && /ค้างนานสุด/.test(execText) && /อิงวันนัดส่งอีก 1 ใบ/.test(execText), execText.slice(0, 300));
 const mine = items.filter((r) => r.branch === 'สาขา สยาม');
 const br = JSON.stringify(line.digestMessages(mine, { today, open: mine, company: 'ร้านเดโม' }));
+const oneBranch = JSON.stringify(line.digestMessages(mine, { today, open: mine, company: 'ร้านเดโม', byBranch: true }));
+check('a group not limited to branches gets the ranking even when only one branch is waiting', /1\. สาขา สยาม/.test(oneBranch) && /ค้างนานสุด/.test(oneBranch) && /· วิกฤต/.test(oneBranch), oneBranch.slice(0, 300));
+check('a branch group\'s PO row says why it counts (DO, Thai date) and how bad', /ครัวกลางออกใบส่งของแล้ว \(DO-1 29 พ\.ย\.\)/.test(br) && /PO-1 · ครัวกลาง/.test(br) && /ค้าง 1 วัน · วิกฤต/.test(br), br.slice(0, 600));
 check('branch group card lists its own POs', /PO-1/.test(br) && /PO-4/.test(br) && !/1\. สาขา/.test(br), br.slice(0, 300));
 
 // PO watcher keeps only "received, not closed"
