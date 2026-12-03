@@ -1597,6 +1597,7 @@ function lineBotAdminHtml(v) {
         <label class="field-label">โควตาข้อความต่อเดือน (ตามแพ็กเกจ LINE OA ของบอทนี้)</label><input type="number" min="1" class="be-quota" value="${esc(b.monthly_quota)}">
         <label class="field-label">Channel secret ${b.has_secret ? `<span class="muted">(บันทึกแล้ว ${esc(b.secret_hint)})</span>` : ''}</label><input type="password" class="be-secret" autocomplete="off" placeholder="ใส่ใหม่เพื่อเปลี่ยน">
         <label class="field-label">Channel access token ${b.has_token ? `<span class="muted">(บันทึกแล้ว ${esc(b.token_hint)})</span>` : ''}</label><input type="password" class="be-token" autocomplete="off" placeholder="ใส่ใหม่เพื่อเปลี่ยน">
+        <label class="field-label">ลิงก์เพิ่มเพื่อน</label><input type="url" class="be-friend" maxlength="255" value="${esc(b.add_friend_url || '')}" placeholder="https://line.me/R/ti/p/@xxxx">
         <label class="check-row"><input type="checkbox" class="be-active" ${b.active ? 'checked' : ''}> เปิดใช้บอทนี้</label>
         <div class="btn-row"><button type="button" class="btn small primary be-save">บันทึกบอท</button><button type="button" class="btn small danger be-remove">ลบบอท</button></div>
         ${b.last_event_at ? `<p class="helper-text">Webhook ล่าสุด ${esc(fmtDateTime(b.last_event_at))}: ${esc(b.last_event_note)}</p>` : ''}
@@ -1611,6 +1612,7 @@ function lineBotAdminHtml(v) {
         <label class="field-label">โควตาข้อความต่อเดือน (ตามแพ็กเกจ OA)</label><input type="number" min="1" class="ba-quota" value="300">
         <label class="field-label">Channel secret</label><input type="password" class="ba-secret" autocomplete="off">
         <label class="field-label">Channel access token (long-lived)</label><input type="password" class="ba-token" autocomplete="off">
+        <label class="field-label">ลิงก์เพิ่มเพื่อน (ไม่บังคับ)</label><input type="url" class="ba-friend" maxlength="255" placeholder="https://line.me/R/ti/p/@xxxx">
         <div class="btn-row"><button type="button" class="btn small primary ba-save">เพิ่มบอท</button></div>
       </div>
     </details>
@@ -1649,10 +1651,18 @@ async function renderLinePanel(container, companyId, flash = '') {
         <button type="button" class="btn small primary line-add-btn" ${addDisabledWhy ? 'disabled' : ''}>+ เพิ่มกลุ่ม (ขอรหัส)</button>
       </div>
       ${addDisabledWhy ? `<p class="helper-text">${esc(addDisabledWhy)}</p>` : ''}
+      ${usable.map((b) => `<div class="line-friend">${b.add_friend_url
+        ? `<span>ขั้นแรก: เพิ่มบอท <b>${esc(b.name)}</b> เป็นเพื่อนใน LINE ก่อน จึงจะเชิญเข้ากลุ่มได้</span><a class="btn small line-friend-btn" href="${esc(b.add_friend_url)}" target="_blank" rel="noopener noreferrer">เพิ่มเพื่อนใน LINE ↗</a>`
+        : `<span class="muted">ขั้นแรก: เพิ่มบอท <b>${esc(b.name)}</b> เป็นเพื่อนใน LINE (ยังไม่มีลิงก์เพิ่มเพื่อน — ขอลิงก์จากทีม KSS)</span>`}</div>`).join('')}
       ${v.codes.length ? `<div class="line-codes">${v.codes.map((c) => `<div class="line-code" data-code="${esc(c.code)}">
         <div><b class="line-code-text">ผูก ${esc(c.code)}</b> <span class="muted">${c.label ? `สำหรับ "${esc(c.label)}" · ` : ''}บอท ${esc(c.bot_name)} · ใช้ได้ครั้งเดียว หมดอายุ ${esc(fmtDateTime(c.expires))}</span></div>
-        <ol class="helper-text"><li>เชิญบอท "${esc(c.bot_name)}" เข้ากลุ่ม LINE ที่ต้องการ</li><li>พิมพ์ในกลุ่ม: <b>ผูก ${esc(c.code)}</b></li></ol>
-        <div class="btn-row"><button type="button" class="btn small ghost code-copy">คัดลอกข้อความ</button><button type="button" class="btn small ghost code-revoke">ยกเลิกรหัส</button></div>
+        <ol class="helper-text">
+          <li>เพิ่มบอท "${esc(c.bot_name)}" เป็นเพื่อน${(usable.find((b) => b.id === c.bot_id) || {}).add_friend_url ? ` — <a href="${esc(usable.find((b) => b.id === c.bot_id).add_friend_url)}" target="_blank" rel="noopener noreferrer">เพิ่มเพื่อนใน LINE ↗</a>` : ''}</li>
+          <li>เชิญบอทเข้ากลุ่ม LINE ที่ต้องการ</li>
+          <li>พิมพ์ในกลุ่ม: <b>ผูก ${esc(c.code)}</b> (บอทจะตอบว่าเชื่อมแล้ว)</li>
+          <li>กด "เช็กว่าผูกแล้วหรือยัง"</li>
+        </ol>
+        <div class="btn-row"><button type="button" class="btn small ghost code-copy">คัดลอกข้อความ</button><button type="button" class="btn small primary code-check">เช็กว่าผูกแล้วหรือยัง</button><button type="button" class="btn small ghost code-revoke">ยกเลิกรหัส</button></div>
       </div>`).join('')}</div>` : ''}
     </section>
 
@@ -1750,6 +1760,13 @@ async function renderLinePanel(container, companyId, flash = '') {
       try { await navigator.clipboard.writeText(t); show('<div class="ok-msg">คัดลอกแล้ว วางในกลุ่ม LINE ได้เลย</div>'); }
       catch (e) { const r = document.createRange(); r.selectNodeContents(box.querySelector('.line-code-text')); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); show('<div class="warn-msg">คัดลอกอัตโนมัติไม่ได้ — เลือกข้อความให้แล้ว กด Ctrl+C / คัดลอกได้เลย</div>'); }
     });
+    act(box.querySelector('.code-check'), async () => {
+      const now = await api(`/api/line/companies/${companyId}`);
+      if (!now.codes.some((x) => x.code === code)) {
+        const g = now.groups[now.groups.length - 1];
+        renderLinePanel(container, companyId, `<div class="ok-msg">ผูกกลุ่ม${g ? ` "${esc(g.label || 'ใหม่')}"` : ''} สำเร็จแล้ว — ตั้งค่าว่ากลุ่มนี้รับเรื่องอะไรได้ด้านบน</div>`);
+      } else show('<div class="warn-msg">ยังไม่ได้ผูก — ตรวจว่าเชิญบอทเข้ากลุ่มแล้ว และพิมพ์รหัสในกลุ่มตรงทุกตัวอักษร</div>');
+    });
     act(box.querySelector('.code-revoke'), async () => { await json('DELETE', `/codes/${encodeURIComponent(code)}`); again('ยกเลิกรหัสแล้ว'); });
   });
 
@@ -1785,13 +1802,13 @@ async function renderLinePanel(container, companyId, flash = '') {
   container.querySelectorAll('.bot-edit-form').forEach((f) => {
     const bid = f.dataset.bid;
     act(f.querySelector('.be-save'), async () => {
-      await json('PUT', `/bots/${bid}`, { name: f.querySelector('.be-name').value, monthly_quota: Number(f.querySelector('.be-quota').value), active: f.querySelector('.be-active').checked, channel_secret: f.querySelector('.be-secret').value, access_token: f.querySelector('.be-token').value });
+      await json('PUT', `/bots/${bid}`, { name: f.querySelector('.be-name').value, monthly_quota: Number(f.querySelector('.be-quota').value), active: f.querySelector('.be-active').checked, channel_secret: f.querySelector('.be-secret').value, access_token: f.querySelector('.be-token').value, add_friend_url: f.querySelector('.be-friend').value });
       again('บันทึกบอทแล้ว');
     });
     sure(f.querySelector('.be-remove'), 'กดอีกครั้งเพื่อลบบอท', async () => { await json('DELETE', `/bots/${bid}`); again('ลบบอทแล้ว'); });
   });
   act(container.querySelector('.ba-save'), async () => {
-    await json('POST', '/bots', { name: container.querySelector('.ba-name').value, monthly_quota: Number(container.querySelector('.ba-quota').value), channel_secret: container.querySelector('.ba-secret').value, access_token: container.querySelector('.ba-token').value });
+    await json('POST', '/bots', { name: container.querySelector('.ba-name').value, monthly_quota: Number(container.querySelector('.ba-quota').value), channel_secret: container.querySelector('.ba-secret').value, access_token: container.querySelector('.ba-token').value, add_friend_url: container.querySelector('.ba-friend').value });
     again('เพิ่มบอทแล้ว — นำ Webhook URL ในตารางไปใส่ใน LINE Developers แล้วกด Verify จากนั้นขอรหัสผูกกลุ่มได้เลย');
   });
 }
@@ -1808,6 +1825,8 @@ function centralFormHtml(c) {
       <span class="helper-text">ดูได้ใน LINE Official Account Manager → แพ็กเกจ ระบบหยุดส่งทุกอย่างเมื่อถึงตัวเลขนี้ และเตือนที่ 80% / 95%</span>
       <label class="field-label" for="cf-secret">Channel secret ${c.has_secret ? `<span class="muted">(บันทึกแล้ว ${esc(c.secret_hint)})</span>` : ''}${src(c.key_source)}</label><input id="cf-secret" type="password" class="cf-secret" autocomplete="off" placeholder="${c.has_secret ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'จาก LINE Developers → Basic settings'}">
       <label class="field-label" for="cf-token">Channel access token (long-lived) ${c.has_token ? `<span class="muted">(บันทึกแล้ว ${esc(c.token_hint)})</span>` : ''}</label><input id="cf-token" type="password" class="cf-token" autocomplete="off" placeholder="${c.has_token ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'จาก LINE Developers → Messaging API'}">
+      <label class="field-label" for="cf-friend">ลิงก์เพิ่มเพื่อน (แสดงเป็นปุ่มในหน้า LINE ของทุกบริษัท)</label><input id="cf-friend" type="url" class="cf-friend" maxlength="255" value="${esc(c.add_friend_url || '')}" placeholder="https://line.me/R/ti/p/@xxxx หรือ https://lin.ee/xxxx">
+      <span class="helper-text">ดูได้ใน LINE Official Account Manager → เพิ่มเพื่อน (Gain friends) → URL · เว้นว่างเพื่อเอาปุ่มออก</span>
       <label class="field-label" for="cf-webhook">Webhook URL (ใส่ใน LINE Developers → Messaging API → Webhook แล้วเปิด Use webhook)</label>
       <div class="line-add-row"><input id="cf-webhook" type="text" readonly class="cf-webhook" value="${esc(c.webhook_url)}"><button type="button" class="btn small ghost cf-copy">คัดลอก</button></div>
       ${c.last_event_at ? `<p class="helper-text">Webhook ล่าสุด ${esc(fmtDateTime(c.last_event_at))}: ${esc(c.last_event_note)}</p>` : '<p class="helper-text">ยังไม่เคยได้รับ Webhook จาก LINE</p>'}
@@ -1850,7 +1869,7 @@ async function renderLineOverview(main) {
     e.preventDefault();
     const btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
     try {
-      await api('/api/line/central', { method: 'PUT', body: JSON.stringify({ name: f.querySelector('.cf-name').value, monthly_quota: f.querySelector('.cf-quota').value, channel_secret: f.querySelector('.cf-secret').value, access_token: f.querySelector('.cf-token').value }) });
+      await api('/api/line/central', { method: 'PUT', body: JSON.stringify({ name: f.querySelector('.cf-name').value, monthly_quota: f.querySelector('.cf-quota').value, channel_secret: f.querySelector('.cf-secret').value, access_token: f.querySelector('.cf-token').value, add_friend_url: f.querySelector('.cf-friend').value }) });
       await renderLineOverview(main);
       main.querySelector('.line-msg').innerHTML = '<div class="ok-msg">บันทึก OA กลางแล้ว — ถ้าเพิ่งใส่คีย์ ให้กด Verify ที่ Webhook ใน LINE Developers</div>';
     } catch (err) { btn.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }

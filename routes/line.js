@@ -62,7 +62,7 @@ router.post('/reset', kssOnly, send(async (req, res) => {
 // The central OA's keys and plan quota: KSS enters them here (encrypted), instead of Railway Variables.
 router.put('/central', kssOnly, send(async (req, res) => {
   const b = req.body || {};
-  await line.bots.updateCentral({ name: b.name, monthly_quota: b.monthly_quota, channel_secret: b.channel_secret, access_token: b.access_token });
+  await line.bots.updateCentral({ name: b.name, monthly_quota: b.monthly_quota, channel_secret: b.channel_secret, access_token: b.access_token, add_friend_url: b.add_friend_url });
   res.json(await sharedView(req));
 }));
 router.get('/companies/:id', companyAccess, send(async (req, res) => res.json(await viewOf(req))));

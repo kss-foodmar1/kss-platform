@@ -1885,3 +1885,7 @@ td.num .par-flag { display: block; width: fit-content; margin: 2px 0 0 auto; }
 .lp-bar.sev-none { background: var(--line-strong); } .sev-t-none { color: var(--muted); }
 .line-reset { border-color: var(--danger-line); }
 .line-reset h2 { color: var(--danger-ink); }
+.line-friend { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: var(--line-soft); font-size: 13px; }
+.line-friend-btn { background: #06C755; color: #fff; border-color: #06C755; text-decoration: none; white-space: nowrap; }
+.line-friend-btn:hover { background: #05b04b; }
+@media (max-width: 700px) { .line-friend-btn, .code-check { min-height: 44px; } }

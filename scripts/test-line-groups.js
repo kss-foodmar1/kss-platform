@@ -288,6 +288,22 @@ const text = (s) => JSON.stringify(s.body.messages);
     check('a deleted migrated bot is not recreated on the next boot', !(await groups.groupsOf(B)).some((g) => g.group_id === 'Glegacy-B') && (await bots.botsFor(B)).length === 1);
   }
 
+  // ---- the add-friend link KSS sets, shown to companies ----
+  {
+    let e = null; try { await bots.updateCentral({ add_friend_url: 'https://evil.example/@x' }); } catch (x) { e = x; }
+    check('add-friend link: only LINE addresses accepted', e && /ลิงก์ของ LINE/.test(e.message));
+    let e2 = null; try { await bots.updateCentral({ add_friend_url: 'http://line.me/R/ti/p/@abc' }); } catch (x) { e2 = x; }
+    check('add-friend link: https only', !!e2);
+    await bots.updateCentral({ add_friend_url: 'https://line.me/R/ti/p/@783yafih' });
+    const v = await line.publicView(A, 'http://x', { kss: false });
+    check('a company admin sees the central bot\'s add-friend link (and no keys)', v.bots.find((b) => b.kind === 'central').add_friend_url === 'https://line.me/R/ti/p/@783yafih' && !JSON.stringify(v.bots).includes('webhook'));
+    await bots.updateCentral({ add_friend_url: 'https://lin.ee/AbC123' });
+    check('lin.ee short links accepted', (await bots.central()).add_friend_url === 'https://lin.ee/AbC123');
+    await bots.updateCentral({ add_friend_url: '' });
+    check('an empty field removes the link', !(await bots.central()).add_friend_url);
+    await bots.updateCentral({ add_friend_url: 'https://line.me/R/ti/p/@783yafih' });
+  }
+
   // ---- start LINE over (KSS) ----
   {
     await bots.updateCentral({ channel_secret: 'reset-secret', access_token: 'reset-token-9999', monthly_quota: 5000 });
@@ -297,7 +313,7 @@ const text = (s) => JSON.stringify(s.body.messages);
     const [[n]] = await pool.query(`SELECT (SELECT COUNT(*) FROM line_groups) g, (SELECT COUNT(*) FROM line_bind_codes) c, (SELECT COUNT(*) FROM line_group_sent) s, (SELECT COUNT(*) FROM line_bots WHERE kind = 'special') b, (SELECT COUNT(*) FROM line_usage_group WHERE month = ?) u`, [bots.monthOf()]);
     const c1 = await bots.central();
     check('reset: no groups, codes, delivery memory, special bots or this month\'s count left', r.groups >= 1 && r.bots >= 1 && !n.g && !n.c && !n.s && !n.b && !n.u, JSON.stringify({ r, n }));
-    check('reset: central bot kept but its keys and quota cleared (env fallback only)', c1 && !c1.channel_secret_enc && !c1.access_token_enc && !c1.quota_set && c1.monthly_quota === 300);
+    check('reset: central bot kept but its keys, quota and add-friend link cleared', c1 && !c1.channel_secret_enc && !c1.access_token_enc && !c1.quota_set && c1.monthly_quota === 300 && !c1.add_friend_url);
     const [[cl]] = await pool.query(`SELECT enabled, watch_json FROM company_line WHERE company_id = ?`, [A]);
     check('reset: company settings stay', cl && cl.enabled !== undefined);
   }

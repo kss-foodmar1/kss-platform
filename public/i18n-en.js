@@ -1566,6 +1566,12 @@ window.I18N_EN = {
     "ที่มาของตัวเลข": "Source of figures",
     "LINE นับจริง": "Counted by LINE",
     "Dashboard นับเอง (LINE ไม่ตอบ)": "Dashboard's own count (LINE did not answer)",
+    "เพิ่มเพื่อนใน LINE ↗": "Add friend on LINE ↗",
+    "เช็กว่าผูกแล้วหรือยัง": "Check connection",
+    "เชิญบอทเข้ากลุ่ม LINE ที่ต้องการ": "Invite the bot to the LINE group",
+    "ลิงก์เพิ่มเพื่อน (แสดงเป็นปุ่มในหน้า LINE ของทุกบริษัท)": "Add-friend link (shown as a button on every company's LINE page)",
+    "ลิงก์เพิ่มเพื่อน": "Add-friend link",
+    "ลิงก์เพิ่มเพื่อน (ไม่บังคับ)": "Add-friend link (optional)",
     // ---- LINE topics: not received / supplier late / notes and previews ----
     "สาขายังไม่กดรับของ": "Outlets not yet receiving goods",
     "ซัพพลายเออร์อาจยังไม่ส่งของ": "Suppliers may not have delivered yet",

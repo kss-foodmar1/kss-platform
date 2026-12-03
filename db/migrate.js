@@ -374,6 +374,8 @@ async function upgradeLineGroups() {
   const crypto = require('crypto');
   const [qs] = await pool.query(`SHOW COLUMNS FROM line_bots LIKE 'quota_set'`);
   if (!qs.length) { await pool.query(`ALTER TABLE line_bots ADD COLUMN quota_set BOOLEAN NOT NULL DEFAULT FALSE`); console.log('  line_bots: added quota_set'); }
+  const [af] = await pool.query(`SHOW COLUMNS FROM line_bots LIKE 'add_friend_url'`);
+  if (!af.length) { await pool.query(`ALTER TABLE line_bots ADD COLUMN add_friend_url VARCHAR(255) NULL`); console.log('  line_bots: added add_friend_url'); }
   let [[central]] = await pool.query(`SELECT id FROM line_bots WHERE kind = 'central' LIMIT 1`);
   if (!central) {
     const [r] = await pool.query(`INSERT INTO line_bots (kind, name, webhook_key, monthly_quota) VALUES ('central', 'KSS (OA กลาง)', ?, 300)`, [crypto.randomBytes(18).toString('hex')]);

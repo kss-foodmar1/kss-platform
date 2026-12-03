@@ -425,6 +425,7 @@ CREATE TABLE IF NOT EXISTS line_bots (
   webhook_key VARCHAR(40) NOT NULL UNIQUE,
   monthly_quota INT NOT NULL DEFAULT 300,
   quota_set BOOLEAN NOT NULL DEFAULT FALSE,
+  add_friend_url VARCHAR(255) NULL,
   active BOOLEAN NOT NULL DEFAULT TRUE,
   last_event_at TIMESTAMP NULL,
   last_event_note VARCHAR(255) NULL,
