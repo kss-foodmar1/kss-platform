@@ -1595,6 +1595,15 @@ window.I18N_EN = {
     "ยังไม่ได้ผูก — ตรวจว่าเชิญบอทเข้ากลุ่ม LINE ปกติแล้ว และพิมพ์รหัสในกลุ่มตรงทุกตัวอักษร (คัดลอกไปวางจะไม่ผิด) บอทจะตอบในกลุ่มเมื่อผูกสำเร็จ": "Not connected yet — check the bot is in a regular LINE group and the code was typed exactly (copy and paste avoids mistakes). The bot replies in the group once connected.",
     "ตั้งค่าว่ากลุ่มนี้รับเรื่องอะไรได้ในรายการกลุ่มด้านบน": "choose what this group receives in the group list above",
     "+ เพิ่มกลุ่ม (ขอรหัส)": "+ Add group (get code)",
+    "รหัสนี้ใช้ไม่ได้แล้ว (ถูกยกเลิก หรือกลุ่มที่ผูกไว้ถูกลบไปแล้ว) — ขอรหัสใหม่ได้ที่ \"+ เพิ่มกลุ่ม (ขอรหัส)\"": "This code can no longer be used (cancelled, or the group it tied was removed) — get a new one with \"+ Add group (get code)\"",
+    "หรือค้นหา": "or search",
+    "ค้นหา": "search",
+    "หรือค้นหา ID": "or search the ID",
+    "เพิ่มกลุ่ม": "Add group",
+    "ชื่อกลุ่ม เช่น สาขาบางนา (ไม่บังคับ)": "Group name, e.g. Bangna branch (optional)",
+    "คัดลอกแล้ว วางในกลุ่ม LINE ได้เลย": "Copied — paste it in the LINE group",
+    "ยกเลิกรหัสแล้ว": "Code cancelled",
+    "ชื่อกลุ่มที่จะเพิ่ม": "Name of the group to add",
     // ---- LINE topics: not received / supplier late / notes and previews ----
     "สาขายังไม่กดรับของ": "Outlets not yet receiving goods",
     "ซัพพลายเออร์อาจยังไม่ส่งของ": "Suppliers may not have delivered yet",
@@ -1654,6 +1663,11 @@ window.I18N_EN = {
 
   // {0}, {1}... match any text and are carried across.
   patterns: [
+    ["สำหรับ \"{0}\"", "for \"{0}\""],
+    ["ผูกกลุ่ม \"{0}\" สำเร็จแล้ว — ตั้งค่าว่ากลุ่มนี้รับเรื่องอะไรได้ในรายการกลุ่มด้านบน", "Group \"{0}\" connected — choose what this group receives in the group list above"],
+    ["เพิ่มเพื่อนบอท {0} ใน LINE (เปิดหน้าใหม่)", "Add the bot {0} as a friend on LINE (opens a new page)"],
+    ["หรือค้นหา ID {0}", "or search the ID {0}"],
+    ["พิมพ์ในกลุ่ม: {0}", "Type in the group: {0}"],
     ['ได้ไฟล์ที่มี 12 คอลัมน์ ตั้งแต่ {0} ไปอีก 11 เดือน', 'The file has 12 columns, from {0} for 11 more months'],
     ['ได้ไฟล์ที่มีทุกวันของเดือน {0} (วันที่ 1 ถึงวันสุดท้ายของเดือน)', 'The file has every day of {0} (day 1 to the last day)'],
     ['ในระบบ: {0} แถว · {1} · รวม {2} (ก่อน VAT)', 'In the system: {0} rows · {1} · total {2} (before VAT)'],

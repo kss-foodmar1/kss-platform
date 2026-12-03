@@ -1661,7 +1661,7 @@ async function renderLinePanel(container, companyId, flash = '') {
       ${v.codes.length ? `<div class="line-codes">${v.codes.map((c) => `<div class="line-code" data-code="${esc(c.code)}">
         <div><b class="line-code-text">ผูก ${esc(c.code)}</b> <span class="muted">${c.label ? `สำหรับ "${esc(c.label)}" · ` : ''}ใช้ได้ครั้งเดียว · หมดอายุ <span class="nowrap">${esc(fmtDateTime(c.expires))}</span></span></div>
         <ol class="helper-text">
-          ${(() => { const cb = usable.find((b) => b.id === c.bot_id) || {}; return `<li>เพิ่มบอท <b>${esc(lineBotName(cb))}</b> เป็นเพื่อน${cb.add_friend_url ? ` <a class="btn small line-friend-btn" href="${esc(cb.add_friend_url)}" target="_blank" rel="noopener noreferrer" aria-label="เพิ่มเพื่อนบอท ${esc(lineBotName(cb))} ใน LINE (เปิดหน้าใหม่)">เพิ่มเพื่อนใน LINE ↗</a>${cb.basic_id ? `<br><span class="muted">บนคอมจะขึ้น QR ให้สแกนด้วยมือถือ · หรือค้นหา ID ${esc(cb.basic_id)}</span>` : '<br><span class="muted">บนคอมจะขึ้น QR ให้สแกนด้วยมือถือ</span>'}` : lineBotFind(cb)}</li>`; })()}
+          ${(() => { const cb = usable.find((b) => b.id === c.bot_id) || {}; return `<li>เพิ่มบอท <b>${esc(lineBotName(cb))}</b> เป็นเพื่อน${cb.add_friend_url ? ` <a class="btn small line-friend-btn" href="${esc(cb.add_friend_url)}" target="_blank" rel="noopener noreferrer" aria-label="เพิ่มเพื่อนบอท ${esc(lineBotName(cb))} ใน LINE (เปิดหน้าใหม่)">เพิ่มเพื่อนใน LINE ↗</a>${cb.basic_id ? `<br><span class="muted">บนคอมจะขึ้น QR ให้สแกนด้วยมือถือ · หรือค้นหา ID <b>${esc(cb.basic_id)}</b></span>` : '<br><span class="muted">บนคอมจะขึ้น QR ให้สแกนด้วยมือถือ</span>'}` : lineBotFind(cb)}</li>`; })()}
           <li>เชิญบอทเข้ากลุ่ม LINE ที่ต้องการ <span class="muted">— ต้องเป็นกลุ่ม LINE ปกติ ไม่ใช่ OpenChat หรือแชทส่วนตัว · ถ้าเชิญไม่ได้ ให้คนสร้างกลุ่มเป็นคนเชิญ</span></li>
           <li>พิมพ์ในกลุ่ม: <b>ผูก ${esc(c.code)}</b> (บอทจะตอบว่าเชื่อมแล้ว)</li>
           <li>กด "เช็กว่าผูกแล้วหรือยัง"</li>
@@ -1769,7 +1769,7 @@ async function renderLinePanel(container, companyId, flash = '') {
       const st = await api(`/api/line/companies/${companyId}/codes/${encodeURIComponent(code)}`);
       if (st.status === 'bound') return renderLinePanel(container, companyId, `<div class="ok-msg">ผูกกลุ่ม "${esc(st.group.label || 'ใหม่')}" สำเร็จแล้ว — ตั้งค่าว่ากลุ่มนี้รับเรื่องอะไรได้ในรายการกลุ่มด้านบน</div>`);
       if (st.status === 'expired') return renderLinePanel(container, companyId, '<div class="warn-msg">รหัสนี้หมดอายุแล้ว — กด "+ เพิ่มกลุ่ม (ขอรหัส)" เพื่อขอรหัสใหม่</div>');
-      if (st.status === 'gone') return renderLinePanel(container, companyId, '<div class="warn-msg">รหัสนี้ถูกยกเลิกแล้ว — ขอรหัสใหม่ได้ที่ "+ เพิ่มกลุ่ม (ขอรหัส)"</div>');
+      if (st.status === 'gone') return renderLinePanel(container, companyId, '<div class="warn-msg">รหัสนี้ใช้ไม่ได้แล้ว (ถูกยกเลิก หรือกลุ่มที่ผูกไว้ถูกลบไปแล้ว) — ขอรหัสใหม่ได้ที่ "+ เพิ่มกลุ่ม (ขอรหัส)"</div>');
       show('<div class="warn-msg">ยังไม่ได้ผูก — ตรวจว่าเชิญบอทเข้ากลุ่ม LINE ปกติแล้ว และพิมพ์รหัสในกลุ่มตรงทุกตัวอักษร (คัดลอกไปวางจะไม่ผิด) บอทจะตอบในกลุ่มเมื่อผูกสำเร็จ</div>');
     });
     act(box.querySelector('.code-revoke'), async () => { await json('DELETE', `/codes/${encodeURIComponent(code)}`); again('ยกเลิกรหัสแล้ว'); });
