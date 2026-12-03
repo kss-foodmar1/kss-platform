@@ -12,6 +12,7 @@ const check = (n, c, x = '') => { c ? pass++ : fail++; console.log(`${c ? 'PASS'
 const sent = [];
 let lineQuota = null; // { value, used } to have the mock answer LINE's quota endpoints
 let full429 = false;  // the mock answers pushes with LINE's monthly-limit 429
+let refuseFlex = false; // the mock refuses a reply that carries a Flex card (400)
 const mock = http.createServer((req, res) => {
   let b = '';
   req.on('data', (d) => (b += d));
@@ -20,6 +21,7 @@ const mock = http.createServer((req, res) => {
     if (req.url === '/v2/bot/info') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"basicId":"@783yafih","displayName":"KSS Insight"}'); }
     if (lineQuota && req.url === '/v2/bot/message/quota') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'limited', value: lineQuota.value })); }
     if (lineQuota && req.url === '/v2/bot/message/quota/consumption') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ totalUsage: lineQuota.used })); }
+    if (refuseFlex && req.url === '/v2/bot/message/reply' && /"flex"/.test(b)) { res.writeHead(400, { 'Content-Type': 'application/json' }); return res.end('{"message":"A message (messages[0]) in the request body is invalid"}'); }
     if (full429 && req.url === '/v2/bot/message/push') { res.writeHead(429, { 'Content-Type': 'application/json' }); return res.end('{"message":"You have reached your monthly limit."}'); }
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(req.url.includes('/members/count') ? '{"count":8}' : req.url.includes('/summary') ? '{"groupName":"กลุ่มจากไลน์"}' : '{}');
@@ -166,6 +168,20 @@ const text = (s) => JSON.stringify(s.body.messages);
   await post(SECRET, [say('G1', 'สถานะ', 'st2')]);
   check('"สถานะ" in the all-purpose group lists everything', ['P-BN', 'P-SY', 'S-1', 'O-SY'].every((k) => lastReply().includes(k)));
   check('replying to "สถานะ" costs no quota', replies().length === 2 && pushes().length === 0);
+  const stMsg = replies()[1].body.messages;
+  check('"สถานะ" comes back as the same card as the morning summary', stMsg[0].type === 'flex' && /สถานะตอนนี้/.test(JSON.stringify(stMsg)), JSON.stringify(stMsg).slice(0, 200));
+  await alerts.saveSettings(A, { so: { line: false } });
+  await post(SECRET, [say('G1', 'สถานะ', 'st3')]);
+  check('a topic switched off for LINE (company setting) is left out of "สถานะ"', !lastReply().includes('S-1') && lastReply().includes('P-BN'), lastReply().slice(0, 300));
+  await post(SECRET, [say('G-so', 'สถานะ', 'st4')]);
+  check('a group whose only topic is switched off gets a plain "nothing" text, not a card', replies()[replies().length - 1].body.messages[0].type === 'text' && !lastReply().includes('S-1'), lastReply());
+  await alerts.saveSettings(A, { so: { line: true } });
+  refuseFlex = true;
+  const nBefore = replies().length;
+  await post(SECRET, [say('G1', 'สถานะ', 'st5')]);
+  const after = replies().slice(nBefore);
+  check('LINE refusing the card: the same reply token carries the plain text instead', after.length === 2 && after[1].body.replyToken === 'st5' && after[1].body.messages[0].type === 'text' && after[1].body.messages[0].text.includes('P-BN'), JSON.stringify(after.map((r) => r.body.messages[0].type)));
+  refuseFlex = false;
 
   // ---- quota: counted per group, charged by members, hard ceiling ----
   const use = async (company, bot) => bots.usedByCompany(company, { botId: bot.id });

@@ -66,9 +66,10 @@ const mock = http.createServer((req, res) => {
   check('1:1 chat ignored', sent.length === nb);
   await post([{ type: 'message', source: G1, replyToken: 'r4', message: { type: 'text', text: 'สถานะ' } }]);
   const st = sent[sent.length - 1];
-  check('"สถานะ" lists every open alert (branch audit + price)', sent.length === nb + 1 && /บางนา/.test(st.body.messages[0].text) && /กุ้งขาว/.test(st.body.messages[0].text), JSON.stringify(st.body));
+  const stTxt = JSON.stringify(st.body.messages);
+  check('"สถานะ" replies with the summary card listing every open topic (branch audit + price)', sent.length === nb + 1 && st.body.messages[0].type === 'flex' && /สถานะตอนนี้/.test(stTxt) && /บางนา/.test(stTxt) && /กุ้งขาว/.test(stTxt) && /ยังเปิดอยู่/.test(stTxt), stTxt.slice(0, 300));
   const a1 = await line.sendAlert(id, { base: 'https://app.test' });
-  const p = sent[sent.length - 1];
+  const p = sent.filter((x) => x.url === "/v2/bot/message/push").pop();
   const flexStr = JSON.stringify(p.body.messages[0]);
   const q1 = await line.publicView(id, 'https://x.test');
   const qb = q1.quota.bots.find((x) => x.bot_id === bot.id);
@@ -77,7 +78,7 @@ const mock = http.createServer((req, res) => {
   check('digest carries all three findings and the dashboard button', /สิ่งที่ควรดูวันนี้/.test(flexStr) && flexStr.includes('สาขา บางนา') && flexStr.includes('กุ้งขาว') && flexStr.includes('https://app.test/'));
   check('digest leaves out what is normal or below the baht floor', !flexStr.includes('สาขา สยาม:') && !flexStr.includes('มะนาว'));
   check('stale PO / SO are summarised (count, value, oldest) with the oldest few', /PO รับของแล้ว ยังไม่ปิด: \d+ ใบ · ฿[\d,]+ · เก่าสุด \d+ วัน/.test(flexStr) && /SO ครัวกลางค้างไม่ปิด: 3 ใบ/.test(flexStr) && /และอีก \d+ ใบใน Dashboard/.test(flexStr));
-  const n = sent.length;
+  const n = sent.filter((x) => x.url === '/v2/bot/message/push').length;
   const a2 = await line.sendAlert(id, { base: 'https://app.test' });
   await bots.updateSpecial(id, bot.id, { monthly_quota: 10 });
   const g0 = (await groups.groupsOf(id))[0];
@@ -87,18 +88,19 @@ const mock = http.createServer((req, res) => {
   await pool.query(`UPDATE line_usage_group SET month = '2020-01' WHERE line_group_id = ?`, [g0.id]);
   await bots.updateSpecial(id, bot.id, { monthly_quota: 300 });
   check('quota resets when the month changes', (await line.publicView(id, 'https://x.test')).quota.bots.find((x) => x.bot_id === bot.id).used === 0);
-  check('nothing new → nothing sent', a2.sent === false && sent.length === n, JSON.stringify(a2));
+  check('nothing new → nothing sent', a2.sent === false && sent.filter((x) => x.url === '/v2/bot/message/push').length === n, JSON.stringify(a2));
   await pool.query(`UPDATE alert_events SET sig = 'worse' WHERE company_id = ? AND watcher = 'price' AND finding_key LIKE 'SEA-001%'`, [id]);
   const alerts = require('../lib/alerts');
   const realEval = alerts.evaluate;
   alerts.evaluate = async (c, k) => ({ findings: [], note: '' }); // keep the hand-made "worse" sig for this send
   const a3 = await line.sendAlert(id, { base: 'https://app.test' });
   alerts.evaluate = realEval;
-  const p3 = JSON.stringify(sent[sent.length - 1].body.messages[0]);
+  const lastPush = () => sent.filter((x) => x.url === '/v2/bot/message/push').pop();
+  const p3 = JSON.stringify(lastPush().body.messages[0]);
   check('a finding that got worse is sent again, alone', a3.sent && a3.count === 1 && p3.includes('กุ้งขาว') && !p3.includes('หมูสามชั้น') && !p3.includes('PO ค้าง') && /ยังเปิดอยู่อีก \d+ เรื่องที่แจ้งไปแล้ว/.test(p3), p3.slice(0, 400));
   await alerts.saveSettings(id, { price: { line: false } });
   const a4 = await line.sendAlert(id, { force: true, base: 'https://app.test' });
-  const p4 = JSON.stringify(sent[sent.length - 1].body.messages[0]);
+  const p4 = JSON.stringify(lastPush().body.messages[0]);
   check('a watcher switched off for LINE is left out', a4.sent && p4.includes('บางนา') && !p4.includes('กุ้งขาว'), p4.slice(0, 300));
   const v2 = await line.publicView(id, 'https://x.test');
   check('Admin view lists watchers with their LINE switch', v2.watchers.length === 6 && v2.watchers.every((w) => w.about && w.about.sees) && v2.watchers.find((w) => w.key === 'price').line === false && v2.watchers.find((w) => w.key === 'ck').line === true);
