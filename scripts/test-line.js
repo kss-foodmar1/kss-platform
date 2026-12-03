@@ -51,7 +51,7 @@ const mock = http.createServer((req, res) => {
   check('unknown key → 404', (await post([], SECRET, 'zzz')) === 404);
   const G1 = { type: 'group', groupId: 'Gexec1' }, G2 = { type: 'group', groupId: 'Gother' };
   check('join accepted', (await post([{ type: 'join', source: G1, replyToken: 'r1' }])) === 200);
-  check('an unbound group is greeted with how to bind, and nothing is bound', sent.length === 1 && /ผูก/.test(sent[0].body.messages[0].text) && (await groups.groupsOf(id)).length === 0);
+  check('an unbound group is greeted with how to bind, and nothing is bound', sent.filter((x) => x.url === '/v2/bot/message/reply').length === 1 && /ผูก/.test(sent.find((x) => x.url === '/v2/bot/message/reply').body.messages[0].text) && (await groups.groupsOf(id)).length === 0);
   const code = await groups.createCode(id, bot.id, 'ผู้บริหาร');
   await post([{ type: 'message', source: G1, replyToken: 'rb', message: { type: 'text', text: `ผูก ${code.code}` } }]);
   const gs1 = await groups.groupsOf(id);

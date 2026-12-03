@@ -92,6 +92,7 @@ router.post('/companies/:id/codes', companyAccess, send(async (req, res) => {
   await line.groups.createCode(req.companyId, bot.id, b.label);
   res.json(await viewOf(req));
 }));
+router.get('/companies/:id/codes/:code', companyAccess, send(async (req, res) => res.json(await line.groups.codeStatus(req.companyId, req.params.code))));
 router.delete('/companies/:id/codes/:code', companyAccess, send(async (req, res) => { await line.groups.revokeCode(req.companyId, req.params.code); res.json(await viewOf(req)); }));
 router.put('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.updateGroup(req.companyId, intParam(req.params.gid), req.body || {}); res.json(await viewOf(req)); }));
 router.delete('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.removeGroup(req.companyId, intParam(req.params.gid)); res.json(await viewOf(req)); }));

@@ -17,6 +17,7 @@ const mock = http.createServer((req, res) => {
   req.on('data', (d) => (b += d));
   req.on('end', () => {
     sent.push({ url: req.url, auth: req.headers.authorization, body: b ? JSON.parse(b) : {} });
+    if (req.url === '/v2/bot/info') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end('{"basicId":"@783yafih","displayName":"KSS Insight"}'); }
     if (lineQuota && req.url === '/v2/bot/message/quota') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ type: 'limited', value: lineQuota.value })); }
     if (lineQuota && req.url === '/v2/bot/message/quota/consumption') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify({ totalUsage: lineQuota.used })); }
     if (full429 && req.url === '/v2/bot/message/push') { res.writeHead(429, { 'Content-Type': 'application/json' }); return res.end('{"message":"You have reached your monthly limit."}'); }
@@ -80,6 +81,12 @@ const text = (s) => JSON.stringify(s.body.messages);
   check('the group gets its name from LINE and its size', ga[0].label === 'ผู้บริหาร' && ga[0].members === 8);
   await post(SECRET, [say('G2', `ผูก ${codeA1.code}`)]);
   check('the code works once: a second group using it is refused', (await groups.groupsOf(A)).length === 1 && /ไม่ถูกต้อง|หมดอายุ/.test(lastReply()));
+  const csA = await groups.codeStatus(A, codeA1.code);
+  check('"check connection": a used code says which group it tied', csA.status === "bound" && csA.group.id === ga[0].id && csA.group.label === "ผู้บริหาร", JSON.stringify(csA));
+  check('a used code no longer shows as open, nor counts toward the open-code limit', !(await groups.codesOf(A)).some((c) => c.code === codeA1.code));
+  check('another company cannot read this code', (await groups.codeStatus(B, codeA1.code)).status === 'gone');
+  await post(SECRET, [{ type: 'message', source: { type: 'user', userId: 'U1' }, replyToken: 'rt-dm', message: { type: 'text', text: `ผูก ${codeB1.code}` } }]);
+  check('the code typed in a 1:1 chat: told to type it in a regular group, nothing bound', /กลุ่ม LINE/.test(lastReply()) && /OpenChat/.test(lastReply()) && (await groups.groupsOf(B)).length === 0, lastReply());
   await post(SECRET, [say('G1', `ผูก ${codeB1.code}`)]);
   check('a group already bound cannot be re-bound to another company with B\'s code', (await groups.groupsOf(B)).length === 0 && (await groups.groupsOf(A)).length === 1);
   const [codeX, codeY] = [await groups.createCode(A, central.id, 'ครัวกลาง'), await groups.createCode(B, central.id, 'B ผู้บริหาร')];
@@ -88,8 +95,16 @@ const text = (s) => JSON.stringify(s.body.messages);
   await groups.removeGroup(A, (await groups.groupsOf(A)).find((g) => g.group_id.startsWith('G-race')).id);
   await pool.query(`UPDATE line_bind_codes SET expires = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE code = ?`, [codeY.code]);
   check('an expired code does not bind', (await groups.tryBind(central, 'G-late', codeY.code)).status === 'invalid');
+  check('"check connection" on an expired code says expired', (await groups.codeStatus(B, codeY.code)).status === 'expired');
+  const codeZ = await groups.createCode(B, central.id);
+  check('an open code says open; a cancelled one says gone', (await groups.codeStatus(B, codeZ.code)).status === 'open' && (await groups.revokeCode(B, codeZ.code), (await groups.codeStatus(B, codeZ.code)).status === 'gone'));
   let st = null; for (let k = 0; k < 6; k++) st = await groups.tryBind(central, 'G-guesser', 'AAAA' + k + 'AAA');
   check('a group guessing codes is locked out after 5 misses (even with a right one)', st.status === 'locked' && (await groups.tryBind(central, 'G-guesser', (await groups.createCode(B, central.id)).code)).status === 'locked');
+  for (let k = 0; k < 5; k++) await post(SECRET, [say('G-guess2', `ผูก ZZZZ${k}ZZZ`, `rt-g${k}`)]);
+  const before = replies().length;
+  await post(SECRET, [say('G-guess2', 'ผูก ZZZZ9ZZZ', 'rt-g9')]);
+  await post(SECRET, [say('G-guess2', 'ผูก ZZZZ8ZZZ', 'rt-g8')]);
+  check('locked out: the group is told once when it can try again, then the bot stays quiet', replies().length === before + 1 && /ลองใหม่ได้หลัง \d\d:\d\d น\./.test(text(replies()[before])), text(replies()[before] || { body: {} }));
   await pool.query(`DELETE FROM line_bind_codes WHERE company_id = ?`, [B]);
   for (let k = 0; k < 5; k++) await groups.createCode(B, central.id);
   err = null; try { await groups.createCode(B, central.id); } catch (e) { err = e; }
@@ -290,6 +305,9 @@ const text = (s) => JSON.stringify(s.body.messages);
 
   // ---- the add-friend link KSS sets, shown to companies ----
   {
+    const vi = await line.publicView(A, 'http://x', { kss: false });
+    const cbv = vi.bots.find((b) => b.kind === 'central');
+    check('the bot\'s LINE ID and display name come from LINE, shown to companies', cbv.basic_id === '@783yafih' && cbv.display_name === 'KSS Insight', JSON.stringify(cbv));
     let e = null; try { await bots.updateCentral({ add_friend_url: 'https://evil.example/@x' }); } catch (x) { e = x; }
     check('add-friend link: only LINE addresses accepted', e && /ลิงก์ของ LINE/.test(e.message));
     let e2 = null; try { await bots.updateCentral({ add_friend_url: 'http://line.me/R/ti/p/@abc' }); } catch (x) { e2 = x; }

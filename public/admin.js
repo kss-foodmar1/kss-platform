@@ -1508,6 +1508,10 @@ function lineQuotaHtml(v) {
   return `${banners}<div class="line-quota">${bars}<p class="helper-text">ส่งเข้ากลุ่ม 1 ครั้ง นับเท่าจำนวนคนในกลุ่ม (กลุ่ม 10 คน = 10 ข้อความ) · ข้อความที่ตอบเมื่อมีคนพิมพ์ "สถานะ" ไม่นับโควตา</p></div>`;
 }
 
+// The name people see in the LINE app (LINE's display name), and where to find the bot without a link.
+const lineBotName = (b) => (b && (b.display_name || b.name)) || 'บอท';
+const lineBotFind = (b) => (b && b.basic_id ? ` หรือค้นหา <b>${esc(b.basic_id)}</b> ในแอป LINE (เพิ่มเพื่อน → ค้นหา → ID)` : '');
+
 // What ticking a LINE topic puts in a group: one line on what it shows, who it is for, and a
 // "ดูตัวอย่าง" that draws a made-up card the way LINE shows it.
 const LINE_SEV_COLOR = { วิกฤต: 'crit', สูง: 'high', กลาง: 'mid' };
@@ -1651,14 +1655,14 @@ async function renderLinePanel(container, companyId, flash = '') {
         <button type="button" class="btn small primary line-add-btn" ${addDisabledWhy ? 'disabled' : ''}>+ เพิ่มกลุ่ม (ขอรหัส)</button>
       </div>
       ${addDisabledWhy ? `<p class="helper-text">${esc(addDisabledWhy)}</p>` : ''}
-      ${usable.map((b) => `<div class="line-friend">${b.add_friend_url
-        ? `<span>ขั้นแรก: เพิ่มบอท <b>${esc(b.name)}</b> เป็นเพื่อนใน LINE ก่อน จึงจะเชิญเข้ากลุ่มได้</span><a class="btn small line-friend-btn" href="${esc(b.add_friend_url)}" target="_blank" rel="noopener noreferrer">เพิ่มเพื่อนใน LINE ↗</a>`
-        : `<span class="muted">ขั้นแรก: เพิ่มบอท <b>${esc(b.name)}</b> เป็นเพื่อนใน LINE (ยังไม่มีลิงก์เพิ่มเพื่อน — ขอลิงก์จากทีม KSS)</span>`}</div>`).join('')}
+      ${v.codes.length ? '' : usable.map((b) => `<div class="line-friend">${b.add_friend_url
+        ? `<span>ขั้นแรก: เพิ่มบอท <b>${esc(lineBotName(b))}</b> เป็นเพื่อนใน LINE ก่อน จึงจะเชิญเข้ากลุ่มได้${b.basic_id ? ` <span class="muted">(ID ${esc(b.basic_id)})</span>` : ''}</span><a class="btn small line-friend-btn" href="${esc(b.add_friend_url)}" target="_blank" rel="noopener noreferrer" aria-label="เพิ่มเพื่อนบอท ${esc(lineBotName(b))} ใน LINE (เปิดหน้าใหม่)">เพิ่มเพื่อนใน LINE ↗</a>`
+        : `<span>ขั้นแรก: เพิ่มบอท <b>${esc(lineBotName(b))}</b> เป็นเพื่อนใน LINE${b.basic_id ? `: ค้นหา <b>${esc(b.basic_id)}</b> ในแอป LINE (เพิ่มเพื่อน → ค้นหา → ID)` : ' <span class="muted">(ยังไม่มีลิงก์เพิ่มเพื่อน — ขอลิงก์จากทีม KSS)</span>'}</span>`}</div>`).join('')}
       ${v.codes.length ? `<div class="line-codes">${v.codes.map((c) => `<div class="line-code" data-code="${esc(c.code)}">
-        <div><b class="line-code-text">ผูก ${esc(c.code)}</b> <span class="muted">${c.label ? `สำหรับ "${esc(c.label)}" · ` : ''}บอท ${esc(c.bot_name)} · ใช้ได้ครั้งเดียว หมดอายุ ${esc(fmtDateTime(c.expires))}</span></div>
+        <div><b class="line-code-text">ผูก ${esc(c.code)}</b> <span class="muted">${c.label ? `สำหรับ "${esc(c.label)}" · ` : ''}ใช้ได้ครั้งเดียว · หมดอายุ <span class="nowrap">${esc(fmtDateTime(c.expires))}</span></span></div>
         <ol class="helper-text">
-          <li>เพิ่มบอท "${esc(c.bot_name)}" เป็นเพื่อน${(usable.find((b) => b.id === c.bot_id) || {}).add_friend_url ? ` — <a href="${esc(usable.find((b) => b.id === c.bot_id).add_friend_url)}" target="_blank" rel="noopener noreferrer">เพิ่มเพื่อนใน LINE ↗</a>` : ''}</li>
-          <li>เชิญบอทเข้ากลุ่ม LINE ที่ต้องการ</li>
+          ${(() => { const cb = usable.find((b) => b.id === c.bot_id) || {}; return `<li>เพิ่มบอท <b>${esc(lineBotName(cb))}</b> เป็นเพื่อน${cb.add_friend_url ? ` <a class="btn small line-friend-btn" href="${esc(cb.add_friend_url)}" target="_blank" rel="noopener noreferrer" aria-label="เพิ่มเพื่อนบอท ${esc(lineBotName(cb))} ใน LINE (เปิดหน้าใหม่)">เพิ่มเพื่อนใน LINE ↗</a>${cb.basic_id ? `<br><span class="muted">บนคอมจะขึ้น QR ให้สแกนด้วยมือถือ · หรือค้นหา ID ${esc(cb.basic_id)}</span>` : '<br><span class="muted">บนคอมจะขึ้น QR ให้สแกนด้วยมือถือ</span>'}` : lineBotFind(cb)}</li>`; })()}
+          <li>เชิญบอทเข้ากลุ่ม LINE ที่ต้องการ <span class="muted">— ต้องเป็นกลุ่ม LINE ปกติ ไม่ใช่ OpenChat หรือแชทส่วนตัว · ถ้าเชิญไม่ได้ ให้คนสร้างกลุ่มเป็นคนเชิญ</span></li>
           <li>พิมพ์ในกลุ่ม: <b>ผูก ${esc(c.code)}</b> (บอทจะตอบว่าเชื่อมแล้ว)</li>
           <li>กด "เช็กว่าผูกแล้วหรือยัง"</li>
         </ol>
@@ -1760,12 +1764,13 @@ async function renderLinePanel(container, companyId, flash = '') {
       try { await navigator.clipboard.writeText(t); show('<div class="ok-msg">คัดลอกแล้ว วางในกลุ่ม LINE ได้เลย</div>'); }
       catch (e) { const r = document.createRange(); r.selectNodeContents(box.querySelector('.line-code-text')); const s = window.getSelection(); s.removeAllRanges(); s.addRange(r); show('<div class="warn-msg">คัดลอกอัตโนมัติไม่ได้ — เลือกข้อความให้แล้ว กด Ctrl+C / คัดลอกได้เลย</div>'); }
     });
+    // Asks what became of this code: bound (to which group), still open, expired or cancelled.
     act(box.querySelector('.code-check'), async () => {
-      const now = await api(`/api/line/companies/${companyId}`);
-      if (!now.codes.some((x) => x.code === code)) {
-        const g = now.groups[now.groups.length - 1];
-        renderLinePanel(container, companyId, `<div class="ok-msg">ผูกกลุ่ม${g ? ` "${esc(g.label || 'ใหม่')}"` : ''} สำเร็จแล้ว — ตั้งค่าว่ากลุ่มนี้รับเรื่องอะไรได้ด้านบน</div>`);
-      } else show('<div class="warn-msg">ยังไม่ได้ผูก — ตรวจว่าเชิญบอทเข้ากลุ่มแล้ว และพิมพ์รหัสในกลุ่มตรงทุกตัวอักษร</div>');
+      const st = await api(`/api/line/companies/${companyId}/codes/${encodeURIComponent(code)}`);
+      if (st.status === 'bound') return renderLinePanel(container, companyId, `<div class="ok-msg">ผูกกลุ่ม "${esc(st.group.label || 'ใหม่')}" สำเร็จแล้ว — ตั้งค่าว่ากลุ่มนี้รับเรื่องอะไรได้ในรายการกลุ่มด้านบน</div>`);
+      if (st.status === 'expired') return renderLinePanel(container, companyId, '<div class="warn-msg">รหัสนี้หมดอายุแล้ว — กด "+ เพิ่มกลุ่ม (ขอรหัส)" เพื่อขอรหัสใหม่</div>');
+      if (st.status === 'gone') return renderLinePanel(container, companyId, '<div class="warn-msg">รหัสนี้ถูกยกเลิกแล้ว — ขอรหัสใหม่ได้ที่ "+ เพิ่มกลุ่ม (ขอรหัส)"</div>');
+      show('<div class="warn-msg">ยังไม่ได้ผูก — ตรวจว่าเชิญบอทเข้ากลุ่ม LINE ปกติแล้ว และพิมพ์รหัสในกลุ่มตรงทุกตัวอักษร (คัดลอกไปวางจะไม่ผิด) บอทจะตอบในกลุ่มเมื่อผูกสำเร็จ</div>');
     });
     act(box.querySelector('.code-revoke'), async () => { await json('DELETE', `/codes/${encodeURIComponent(code)}`); again('ยกเลิกรหัสแล้ว'); });
   });
