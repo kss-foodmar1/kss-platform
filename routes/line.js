@@ -16,6 +16,7 @@
 //   GET    /api/line/shared                             KSS only: every bot and company against its quota, and who is near the ceiling
 //   POST   /api/line/reset                              KSS only: { confirm: 'ล้างข้อมูล LINE' } remove every group, code, special bot, central keys and this month's count
 //   PUT    /api/line/central                            KSS only: { name, monthly_quota, channel_secret, access_token } the central OA
+//   POST   /api/line/companies/:id/groups/:gid/send     the summary to one group now, as its settings pick
 //   POST   /api/webhooks/line                           LINE → us, the central bot (HMAC-signed)
 //   POST   /api/webhooks/line/:key                      LINE → us, a special bot (HMAC-signed)
 const express = require('express');
@@ -96,6 +97,7 @@ router.get('/companies/:id/codes/:code', companyAccess, send(async (req, res) =>
 router.delete('/companies/:id/codes/:code', companyAccess, send(async (req, res) => { await line.groups.revokeCode(req.companyId, req.params.code); res.json(await viewOf(req)); }));
 router.put('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.updateGroup(req.companyId, intParam(req.params.gid), req.body || {}); res.json(await viewOf(req)); }));
 router.delete('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.removeGroup(req.companyId, intParam(req.params.gid)); res.json(await viewOf(req)); }));
+router.post('/companies/:id/groups/:gid/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: true, base: baseUrl(req), groupId: intParam(req.params.gid) }))));
 router.post('/companies/:id/groups/:gid/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId, intParam(req.params.gid)); res.json({ ok: true }); }));
 router.post('/companies/:id/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId); res.json({ ok: true }); }));
 router.post('/companies/:id/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: !!(req.body && req.body.force), base: baseUrl(req) }))));

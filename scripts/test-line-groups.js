@@ -154,6 +154,12 @@ const text = (s) => JSON.stringify(s.body.messages);
   sent.length = 0;
   await line.sendAlert(A, { force: true, base: 'https://app.test' });
   check('force resends what each group receives; a switched-off group is skipped', pushes().length === 4 && pushes('G-new').length === 0);
+  sent.length = 0;
+  const one = await line.sendAlert(A, { force: true, base: 'https://app.test', groupId: g2 });
+  check('"send this group now": only that group, everything open it receives, as the morning card', one.sent && pushes().length === 1 && pushes('G-bn').length === 1 && to('G-bn').includes('P-BN') && to('G-bn').includes('C-BN') && !to('G-bn').includes('S-1') && /"flex"/.test(JSON.stringify(pushes('G-bn')[0].body)), JSON.stringify(one.groups));
+  sent.length = 0;
+  const off = await line.sendAlert(A, { force: true, base: 'https://app.test', groupId: g5 });
+  check('…a group with daily alerts switched off can still be sent to by hand', off.sent && pushes('G-new').length === 1);
   // a finding that disappears and comes back is new again
   await pool.query(`UPDATE line_group_sent SET sent_on = '2020-01-01' WHERE line_group_id = ? AND finding_key = 'S-1'`, [g4]);
   sent.length = 0;

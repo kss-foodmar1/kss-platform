@@ -1584,6 +1584,7 @@ function lineGroupHtml(g, v) {
     <label class="check-row lg-numbers-row"><input type="checkbox" class="lg-numbers" ${g.numbers ? 'checked' : ''} ${scopeSome ? 'disabled' : ''}> ส่งตัวเลขรายวัน (เมื่อวาน) <span class="muted">— เป็นตัวเลขรวมทุกสาขา จึงไม่ส่งให้กลุ่มที่จำกัดสาขา</span></label>
     <div class="btn-row">
       <button type="button" class="btn small primary lg-save">บันทึกกลุ่มนี้</button>
+      <button type="button" class="btn small ghost lg-send" ${ready ? '' : 'disabled'} title="บันทึกที่เลือกไว้ แล้วส่งสรุปเข้ากลุ่มนี้ทันที (นับโควตาตามจำนวนคนในกลุ่ม)">บันทึกแล้วส่งสรุปตอนนี้</button>
       <button type="button" class="btn small ghost lg-test" ${ready ? '' : 'disabled'}>ส่งข้อความทดสอบ</button>
       <button type="button" class="btn small danger lg-remove">ลบกลุ่มนี้</button>
     </div>
@@ -1789,7 +1790,7 @@ async function renderLinePanel(container, companyId, flash = '') {
       if (scopeSome()) n.checked = false;
     };
     box.querySelectorAll('.lg-scope-r').forEach((r) => r.addEventListener('change', syncScope));
-    act(box.querySelector('.lg-save'), async () => {
+    const saveGroup = async () => {
       const w = [...box.querySelectorAll('.lg-w:checked')].map((x) => x.value);
       if (!w.length) throw new Error('เลือกตัวเตือนที่กลุ่มนี้รับอย่างน้อย 1 อย่าง (หรือปิด "ส่งแจ้งเตือนเข้ากลุ่มนี้")');
       const b = scopeSome() ? [...box.querySelectorAll('.lg-b:checked')].map((x) => x.value) : [];
@@ -1799,7 +1800,16 @@ async function renderLinePanel(container, companyId, flash = '') {
         watchers: w.length === (v.watchers || []).length ? null : w, branches: scopeSome() ? b : null,
         min_severity: box.querySelector('.lg-sev').value, numbers: box.querySelector('.lg-numbers').checked,
       });
-      again(`บันทึกกลุ่ม "${esc(box.querySelector('.lg-label').value || 'กลุ่ม')}" แล้ว`);
+    };
+    const name = () => esc(box.querySelector('.lg-label').value || 'กลุ่ม');
+    act(box.querySelector('.lg-save'), async () => { await saveGroup(); again(`บันทึกกลุ่ม "${name()}" แล้ว`); });
+    // What the group would get in the morning, now: every open topic it receives (not only new ones).
+    act(box.querySelector('.lg-send'), async () => {
+      await saveGroup();
+      const r = await json('POST', `/groups/${gid}/send`, {});
+      const x = (r.groups || [])[0] || r;
+      const msg = x.sent ? `บันทึกแล้ว และส่งสรุปเข้ากลุ่ม "${name()}" แล้ว${x.count ? ` (${x.count} เรื่อง)` : ' (ไม่มีเรื่องผิดปกติในหัวข้อที่เลือก)'} — นับโควตา ${nTh(x.members || 0)} ข้อความ` : `บันทึกแล้ว แต่ยังไม่ได้ส่ง: ${esc(x.reason || 'ไม่ทราบสาเหตุ')}`;
+      renderLinePanel(container, companyId, `<div class="${x.sent ? 'ok-msg' : 'warn-msg'}">${msg}</div>`);
     });
     act(box.querySelector('.lg-test'), async () => { await json('POST', `/groups/${gid}/test`, {}); show('<div class="ok-msg">ส่งข้อความทดสอบแล้ว — ดูในกลุ่ม LINE (นับเป็นข้อความตามจำนวนคนในกลุ่ม)</div>'); });
     sure(box.querySelector('.lg-remove'), 'กดอีกครั้งเพื่อลบ (ต้องผูกใหม่ด้วยรหัสถ้าจะกลับมา)', async () => { await json('DELETE', `/groups/${gid}`); again('ลบกลุ่มแล้ว — บอทยังอยู่ในกลุ่ม LINE ให้เอาบอทออกเองถ้าไม่ต้องการ'); });
