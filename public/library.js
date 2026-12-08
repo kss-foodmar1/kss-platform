@@ -202,7 +202,9 @@ async function openLibrary(opts = {}) {
   // The library is part of settings: a company admin keeps the settings menu.
   el('app-shell').classList.remove('admin-mode');
   el('app-shell').classList.toggle('with-side', !isSuper());
-  el('open-admin-btn').textContent = isSuper() ? adminBtnLabel() : '← กลับไปดู Dashboard';
+  // The KSS label carries an icon (markup); the company admin's is plain text.
+  if (isSuper()) el('open-admin-btn').innerHTML = adminBtnLabel();
+  else el('open-admin-btn').textContent = '← กลับไปดู Dashboard';
   state.navCurrent = { kind: 'library' };
   renderSideNav();
   closeSideNav();
