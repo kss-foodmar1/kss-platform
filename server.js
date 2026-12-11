@@ -132,6 +132,7 @@ app.use('/api/webhooks/line', require('./routes/line').webhookRouter);
 app.use('/api/webhooks/eats365', require('./routes/eats365Webhook').router);
 app.use('/webhook', require('./routes/eats365Webhook').router); // Eats365 calls <host>/webhook/<event>
 app.use('/api/line', require('./routes/line').router);
+app.use('/api/v2', require('./routes/v2'));
 app.use('/api/webhooks', billingRoutes.webhookRouter);
 // Back from the bank's 3-D Secure page after a card charge (lib/cardRenew.js).
 app.get('/pay/card-return/:token', async (req, res) => {
@@ -144,6 +145,9 @@ app.get('/pay/:token', (req, res, next) => {
   res.set('Cache-Control', 'no-store');
   res.sendFile(path.join(__dirname, 'public', 'pay.html'));
 });
+
+// KSS Dashboard 2.0: its own page (public/v2), separate from the old app.
+app.get(['/v2', '/v2/*'], (req, res, next) => (req.path.match(/\.[a-z0-9]+$/i) ? next() : res.sendFile(path.join(__dirname, 'public', 'v2', 'index.html'))));
 
 app.get('/health', (req, res) => res.json({ ok: true }));
 
@@ -212,6 +216,10 @@ cron.schedule(
   () => require('./lib/line').runDaily(process.env.PUBLIC_BASE_URL ? process.env.PUBLIC_BASE_URL.replace(/\/$/, '') : '').catch((e) => console.error('LINE daily failed:', e.message)),
   { timezone: 'Asia/Bangkok' }
 );
+
+// KSS Dashboard 2.0: every hour in each company's work hours, read the data again and let
+// the LINE agent chase what is open (lib/v2/line.js decides who is due).
+cron.schedule('5 * * * *', () => require('./lib/v2/line').runHourly().catch((e) => console.error('v2 hourly failed:', e.message)), { timezone: 'Asia/Bangkok' });
 
 // Support reports: finished ones are deleted after a year (they can hold free text).
 cron.schedule('20 3 * * *', () => require('./routes/ops').purgeOld().catch((e) => console.error('Support purge failed:', e.message)), { timezone: 'Asia/Bangkok' });

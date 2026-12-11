@@ -743,3 +743,181 @@ CREATE TABLE IF NOT EXISTS marketing_actual_month (
   FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
   FOREIGN KEY (upload_id) REFERENCES marketing_uploads(id) ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4;
+
+-- ===================== KSS Dashboard 2.0 =====================
+-- One data store that does not depend on FMH: connectors (FMH, POS files, later SUU API)
+-- write into these tables, and the 2.0 reports and the LINE agent read only from them.
+
+-- Settings per company: on/off, the bot's package (monthly question cap), chase rules.
+CREATE TABLE IF NOT EXISTS v2_settings (
+  company_id INT PRIMARY KEY,
+  enabled BOOLEAN NOT NULL DEFAULT FALSE,
+  package VARCHAR(20) NOT NULL DEFAULT 'starter',
+  bot_name VARCHAR(40) NOT NULL DEFAULT 'โชโกะ',
+  jobs VARCHAR(120) NOT NULL DEFAULT 'receiving,short,count,approval,price',
+  chase_every_hours INT NOT NULL DEFAULT 4,
+  escalate_after_hours INT NOT NULL DEFAULT 24,
+  work_start TINYINT NOT NULL DEFAULT 9,
+  work_end TINYINT NOT NULL DEFAULT 20,
+  count_every_days INT NOT NULL DEFAULT 7,
+  price_jump_pct DECIMAL(5,1) NOT NULL DEFAULT 10.0,
+  setup_json TEXT NULL,
+  last_sync_at TIMESTAMP NULL,
+  last_sync_note VARCHAR(255) NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Outlets (branches and central kitchens). Each source's own name for an outlet is an alias.
+CREATE TABLE IF NOT EXISTS v2_outlets (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  kind VARCHAR(10) NOT NULL DEFAULT 'outlet',
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  UNIQUE KEY uq_v2_outlet (company_id, name),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS v2_outlet_alias (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  source VARCHAR(20) NOT NULL,
+  alias VARCHAR(255) NOT NULL,
+  outlet_id INT NULL,
+  ignored BOOLEAN NOT NULL DEFAULT FALSE,
+  how VARCHAR(10) NOT NULL DEFAULT 'auto',
+  UNIQUE KEY uq_v2_alias (company_id, source, alias),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Purchase lines: one row per PO line, whatever system it came from.
+-- channel: supplier = bought from an outside supplier, ck = sent by the company's own central kitchen.
+CREATE TABLE IF NOT EXISTS v2_purchase_lines (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  source VARCHAR(20) NOT NULL,
+  channel VARCHAR(10) NOT NULL DEFAULT 'supplier',
+  outlet_id INT NULL,
+  outlet_raw VARCHAR(255) NOT NULL DEFAULT '',
+  supplier VARCHAR(255) NOT NULL DEFAULT '',
+  item_code VARCHAR(80) NOT NULL DEFAULT '',
+  item_name VARCHAR(255) NOT NULL DEFAULT '',
+  category VARCHAR(120) NOT NULL DEFAULT '',
+  uom VARCHAR(40) NOT NULL DEFAULT '',
+  doc_no VARCHAR(80) NOT NULL DEFAULT '',
+  status VARCHAR(20) NOT NULL DEFAULT '',
+  order_date DATE NULL,
+  due_date DATE NULL,
+  received_date DATE NULL,
+  receipt_no VARCHAR(80) NOT NULL DEFAULT '',
+  qty_ordered DECIMAL(14,3) NOT NULL DEFAULT 0,
+  qty_received DECIMAL(14,3) NULL,
+  unit_price DECIMAL(14,4) NOT NULL DEFAULT 0,
+  amount DECIMAL(14,2) NOT NULL DEFAULT 0,
+  line_key VARCHAR(190) NOT NULL,
+  synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_v2_pl (company_id, source, line_key),
+  INDEX idx_v2_pl_date (company_id, order_date),
+  INDEX idx_v2_pl_outlet (company_id, outlet_id, order_date),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Sales per outlet per day, from any POS.
+CREATE TABLE IF NOT EXISTS v2_sales_daily (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  source VARCHAR(20) NOT NULL,
+  outlet_id INT NULL,
+  outlet_raw VARCHAR(255) NOT NULL DEFAULT '',
+  sale_date DATE NOT NULL,
+  net_sales DECIMAL(14,2) NOT NULL DEFAULT 0,
+  bills INT NULL,
+  UNIQUE KEY uq_v2_sales (company_id, source, outlet_raw, sale_date),
+  INDEX idx_v2_sales_outlet (company_id, outlet_id, sale_date),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Stock counts: one row per count document per outlet (the detail stays in the source).
+CREATE TABLE IF NOT EXISTS v2_stock_counts (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  source VARCHAR(20) NOT NULL,
+  outlet_id INT NULL,
+  outlet_raw VARCHAR(255) NOT NULL DEFAULT '',
+  count_date DATE NOT NULL,
+  doc_no VARCHAR(80) NOT NULL DEFAULT '',
+  counted_by VARCHAR(120) NOT NULL DEFAULT '',
+  line_count INT NOT NULL DEFAULT 0,
+  variance_value DECIMAL(14,2) NOT NULL DEFAULT 0,
+  UNIQUE KEY uq_v2_count (company_id, source, outlet_raw, count_date, doc_no),
+  INDEX idx_v2_count_outlet (company_id, outlet_id, count_date),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- LINE groups as the 2.0 agent sees them: one group for all outlets, or one group per outlet.
+CREATE TABLE IF NOT EXISTS v2_line_groups (
+  line_group_id INT PRIMARY KEY,
+  company_id INT NOT NULL,
+  mode VARCHAR(10) NOT NULL DEFAULT 'all',
+  outlet_id INT NULL,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  FOREIGN KEY (line_group_id) REFERENCES line_groups(id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- People in a group: what they do and which outlets they look after (they pick it once, in LINE).
+-- role: manager (outlet manager), purchasing, approver, boss (gets escalations)
+CREATE TABLE IF NOT EXISTS v2_line_members (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  line_group_id INT NOT NULL,
+  line_user_id VARCHAR(64) NOT NULL,
+  display_name VARCHAR(120) NOT NULL DEFAULT '',
+  role VARCHAR(20) NULL,
+  outlets TEXT NULL,
+  step VARCHAR(20) NULL,
+  step_ref VARCHAR(40) NULL,
+  last_seen_at TIMESTAMP NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_v2_member (line_group_id, line_user_id),
+  INDEX idx_v2_member_company (company_id),
+  FOREIGN KEY (line_group_id) REFERENCES line_groups(id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Things the agent is chasing. One row per open issue, kept until the data shows it done.
+CREATE TABLE IF NOT EXISTS v2_chase_items (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  job VARCHAR(12) NOT NULL,
+  item_key VARCHAR(190) NOT NULL,
+  outlet_id INT NULL,
+  title VARCHAR(255) NOT NULL,
+  detail VARCHAR(500) NOT NULL DEFAULT '',
+  amount DECIMAL(14,2) NULL,
+  status VARCHAR(10) NOT NULL DEFAULT 'open',
+  first_seen_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  last_chased_at TIMESTAMP NULL,
+  chase_count INT NOT NULL DEFAULT 0,
+  escalated_at TIMESTAMP NULL,
+  snooze_until TIMESTAMP NULL,
+  last_note VARCHAR(500) NULL,
+  last_note_by VARCHAR(120) NULL,
+  closed_at TIMESTAMP NULL,
+  closed_note VARCHAR(500) NULL,
+  UNIQUE KEY uq_v2_chase (company_id, job, item_key),
+  INDEX idx_v2_chase_open (company_id, status),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Questions asked to the agent, counted per month against the package.
+CREATE TABLE IF NOT EXISTS v2_ai_usage (
+  company_id INT NOT NULL,
+  month CHAR(7) NOT NULL,
+  questions INT NOT NULL DEFAULT 0,
+  input_tokens BIGINT NOT NULL DEFAULT 0,
+  output_tokens BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (company_id, month),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
