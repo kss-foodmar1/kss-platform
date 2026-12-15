@@ -921,3 +921,49 @@ CREATE TABLE IF NOT EXISTS v2_ai_usage (
   PRIMARY KEY (company_id, month),
   FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4;
+
+-- The customer's own LINE OA as their assistant (2.0). The OA itself is a line_bots row of
+-- kind 'special' owned by the company. This adds the AI it answers with: none (default
+-- messages only), anthropic or gemini, with the customer's own key (encrypted, never sent back).
+CREATE TABLE IF NOT EXISTS v2_line_connectors (
+  bot_id INT PRIMARY KEY,
+  company_id INT NOT NULL,
+  ai_provider VARCHAR(20) NOT NULL DEFAULT 'none',
+  ai_key_enc TEXT NULL,
+  ai_model VARCHAR(80) NULL,
+  default_reply VARCHAR(1000) NULL,
+  push_opener VARCHAR(300) NULL,
+  ai_checked_at TIMESTAMP NULL,
+  ai_check_note VARCHAR(255) NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX (company_id),
+  FOREIGN KEY (bot_id) REFERENCES line_bots(id) ON DELETE CASCADE,
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Saved reports (2.0 report builder): a whitelisted spec, never SQL.
+CREATE TABLE IF NOT EXISTS v2_reports (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  spec_json TEXT NOT NULL,
+  created_by INT NULL,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX (company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
+
+-- Dashboards: an ordered list of saved reports with a size each.
+CREATE TABLE IF NOT EXISTS v2_dashboards (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  layout_json TEXT NOT NULL,
+  is_default BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX (company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;

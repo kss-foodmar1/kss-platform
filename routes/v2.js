@@ -21,6 +21,24 @@
 //   PUT  /api/v2/line/members/:mid        { role, outlets }
 //   DELETE /api/v2/line/members/:mid
 //   POST /api/v2/line/chase-now           send a chase round now (in or out of work hours)
+//
+// Reports (HubSpot-style builder, lib/v2/query.js + lib/v2/dashboards.js)
+//   GET  /api/v2/reports/meta             sources, measures, groups, charts, ranges, templates
+//   POST /api/v2/reports/run              { spec } preview without saving
+//   GET  /api/v2/reports/saved            POST { name, spec, dashboard_id, size }
+//   PUT  /api/v2/reports/saved/:id        { name, spec }     DELETE /api/v2/reports/saved/:id
+//   GET  /api/v2/dashboards               POST { name, copy_of }
+//   GET  /api/v2/dashboards/:id?range&from&to&outlets=1,2   (id 0 = the default one) with data
+//   PUT  /api/v2/dashboards/:id           { name, layout, is_default }   DELETE (admin)
+//   POST /api/v2/dashboards/:id/reports   { report_id, size }
+//
+// The company's own LINE OA (lib/v2/connector.js)
+//   GET  /api/v2/line/connector           the OA, its webhook address, the AI set (keys masked)
+//   POST /api/v2/line/connector           { channel_secret, access_token } connect or replace
+//   DELETE /api/v2/line/connector         disconnect (its groups go with it)
+//   PUT  /api/v2/line/ai                  { provider, api_key, remove_key, model, default_reply, push_opener }
+//   POST /api/v2/line/ai/test             { provider, api_key, model } one tiny call
+//   POST /api/v2/line/groups/:gid/test    push a short hello to one group
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
 const { wrap, resolveCompanyId, isSuperadmin } = require('../lib/access');
@@ -29,6 +47,9 @@ const store = require('../lib/v2/store');
 const reports = require('../lib/v2/reports');
 const chase = require('../lib/v2/chase');
 const v2line = require('../lib/v2/line');
+const query = require('../lib/v2/query');
+const dash = require('../lib/v2/dashboards');
+const connector = require('../lib/v2/connector');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -47,6 +68,11 @@ const company = wrap(async (req, res, next) => {
 });
 const admin = (req, res, next) => (isSuperadmin(req.user) || req.user.role === 'company_admin' ? next() : res.status(403).json({ error: 'เฉพาะผู้ดูแลของบริษัท' }));
 const intParam = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; };
+function baseUrl(req) {
+  if (process.env.PUBLIC_BASE_URL) return process.env.PUBLIC_BASE_URL.replace(/\/$/, '');
+  const proto = (req.get('x-forwarded-proto') || req.protocol).split(',')[0];
+  return `${proto}://${req.get('host')}`;
+}
 const isoOr = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || '')) ? String(v) : undefined);
 
 router.get('/me', send(async (req, res) => {
@@ -71,6 +97,39 @@ router.get('/home', company, send(async (req, res) => res.json(await reports.hom
 router.get('/reports', company, send(async (req, res) => res.json({ reports: reports.REPORTS })));
 router.get('/reports/purchases-vs-sales', company, send(async (req, res) => {
   res.json(await reports.purchasesVsSales(req.companyId, { from: isoOr(req.query.from), to: isoOr(req.query.to), grain: req.query.grain }));
+}));
+
+// ---------- report builder and dashboards ----------
+router.get('/reports/meta', company, send(async (req, res) => res.json({ ...query.meta(), outlets: await store.outletsOf(req.companyId) })));
+router.post('/reports/run', company, send(async (req, res) => res.json(await query.run(req.companyId, (req.body || {}).spec || {}))));
+router.get('/reports/saved', company, send(async (req, res) => res.json({ reports: await dash.reportsOf(req.companyId) })));
+router.post('/reports/saved', company, send(async (req, res) => {
+  const b = req.body || {};
+  const r = await dash.saveReport(req.companyId, { name: b.name, spec: b.spec }, req.user.id);
+  if (b.dashboard_id !== undefined) await dash.addReport(req.companyId, intParam(b.dashboard_id) || (await dash.get(req.companyId, 0)).id, r.id, b.size);
+  res.json({ report: r });
+}));
+router.put('/reports/saved/:id', company, send(async (req, res) => {
+  const b = req.body || {};
+  res.json({ report: await dash.saveReport(req.companyId, { id: intParam(req.params.id), name: b.name, spec: b.spec }, req.user.id) });
+}));
+router.delete('/reports/saved/:id', company, send(async (req, res) => { await dash.removeReport(req.companyId, intParam(req.params.id)); res.json({ ok: true }); }));
+router.get('/dashboards', company, send(async (req, res) => res.json({ dashboards: await dash.list(req.companyId) })));
+router.post('/dashboards', company, send(async (req, res) => res.json({ dashboard: await dash.create(req.companyId, req.body || {}) })));
+router.get('/dashboards/:id', company, send(async (req, res) => {
+  const outlets = String(req.query.outlets || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const range = query.normalize({ source: 'sales', range: req.query.range }).range === req.query.range ? req.query.range : null;
+  res.json({ ...(await dash.render(req.companyId, intParam(req.params.id), { range, from: isoOr(req.query.from), to: isoOr(req.query.to), outlets })), dashboards: await dash.list(req.companyId) });
+}));
+router.put('/dashboards/:id', company, send(async (req, res) => {
+  const b = req.body || {};
+  res.json({ dashboard: await dash.update(req.companyId, intParam(req.params.id), { name: b.name, layout: b.layout, is_default: b.is_default === true }) });
+}));
+router.delete('/dashboards/:id', company, admin, send(async (req, res) => { await dash.remove(req.companyId, intParam(req.params.id)); res.json({ dashboards: await dash.list(req.companyId) }); }));
+router.post('/dashboards/:id/reports', company, send(async (req, res) => {
+  const b = req.body || {};
+  await dash.report(req.companyId, intParam(b.report_id));
+  res.json({ dashboard: await dash.addReport(req.companyId, intParam(req.params.id), intParam(b.report_id), b.size) });
 }));
 
 router.get('/chase', company, send(async (req, res) => {
@@ -113,6 +172,7 @@ async function setupView(req) {
        FROM line_groups g LEFT JOIN v2_line_groups v ON v.line_group_id = g.id WHERE g.company_id = ? ORDER BY g.id`, [id]).then((r) => r[0]),
   ]);
   const [members] = await pool.query(`SELECT id, line_group_id, display_name, role, outlets, last_seen_at FROM v2_line_members WHERE company_id = ? ORDER BY id`, [id]);
+  const own = await connector.view(id, baseUrl(req));
   const usable = bots.filter((b) => b && (b.kind === 'central' || b.active));
   const bot = usable.find((b) => b.kind === 'special') || usable[0] || null;
   const friendUrl = bot ? (bot.add_friend_url || (bot.basic_id ? `https://line.me/R/ti/p/${encodeURIComponent(bot.basic_id)}` : '')) : '';
@@ -120,7 +180,7 @@ async function setupView(req) {
   const steps = {
     fmh: { done: !!req.company.has_key || req.company.data_source === 'demo', demo: req.company.data_source === 'demo', purchases_to: fresh.purchases.last, rows: fresh.purchases.rows },
     pos: { done: fresh.sales.rows > 0, uploads: posUploads, sales_to: fresh.sales.last, profiles: ov && ov.profiles ? ov.profiles : [] },
-    line: { done: groups.length > 0, groups: groups.map((g) => ({ ...g, enabled: !!g.enabled, mode: g.mode || 'all' })), codes: codes.filter((c) => !c.used_group_id && new Date(c.expires) > new Date()), bot: bot ? { id: bot.id, name: bot.display_name || bot.name, basic_id: bot.basic_id || '', friend_url: friendUrl } : null },
+    line: { done: own.connected && groups.some((g) => g.bot_id === own.bot.id), connector: own, groups: groups.map((g) => ({ ...g, enabled: !!g.enabled, mode: g.mode || 'all' })), codes: codes.filter((c) => !c.used_group_id && new Date(c.expires) > new Date()), bot: bot ? { id: bot.id, name: bot.display_name || bot.name, basic_id: bot.basic_id || '', friend_url: friendUrl } : null },
   };
   return {
     steps,
@@ -130,7 +190,7 @@ async function setupView(req) {
     unmatched: (await store.aliasesOf(id)).filter((a) => !a.outlet_id && !a.ignored),
     members: members.map((m) => ({ ...m, outlets: (() => { try { return JSON.parse(m.outlets || '[]'); } catch (e) { return []; } })() })),
     last_sync_at: s.last_sync_at, last_sync_note: s.last_sync_note,
-    ai_ready: require('../lib/v2/agent').ready(),
+    ai_ready: await require('../lib/v2/agent').aiOn(id),
   };
 }
 router.get('/setup', company, admin, send(async (req, res) => res.json(await setupView(req))));
@@ -144,7 +204,7 @@ router.post('/setup/finish', company, admin, send(async (req, res) => {
 
 router.get('/settings', company, send(async (req, res) => {
   const s = await store.settings(req.companyId);
-  res.json({ settings: s, packages: store.PACKAGES, jobs: chase.JOB_LABEL, usage: await require('../lib/v2/agent').usage(req.companyId), ai_ready: require('../lib/v2/agent').ready(), is_kss: isSuperadmin(req.user) });
+  res.json({ settings: s, packages: store.PACKAGES, jobs: chase.JOB_LABEL, usage: await require('../lib/v2/agent').usage(req.companyId), ai_ready: await require('../lib/v2/agent').aiOn(req.companyId), is_kss: isSuperadmin(req.user) });
 }));
 router.put('/settings', company, admin, send(async (req, res) => {
   await store.saveSettings(req.companyId, req.body || {}, { kss: isSuperadmin(req.user) });
@@ -188,6 +248,39 @@ router.delete('/line/members/:mid', company, admin, send(async (req, res) => {
 router.post('/line/chase-now', company, admin, send(async (req, res) => {
   await chase.refresh(req.companyId);
   res.json({ groups: await v2line.chaseRound(req.companyId, { force: true }) });
+}));
+
+// ---------- the company's own LINE OA ----------
+router.get('/line/connector', company, admin, send(async (req, res) => res.json(await connector.view(req.companyId, baseUrl(req)))));
+router.post('/line/connector', company, admin, send(async (req, res) => {
+  const b = req.body || {};
+  await connector.connect(req.companyId, { channel_secret: b.channel_secret, access_token: b.access_token });
+  res.json(await connector.view(req.companyId, baseUrl(req)));
+}));
+router.delete('/line/connector', company, admin, send(async (req, res) => { await connector.disconnect(req.companyId); res.json(await connector.view(req.companyId, baseUrl(req))); }));
+router.put('/line/ai', company, admin, send(async (req, res) => {
+  const b = req.body || {};
+  await connector.setAi(req.companyId, { provider: b.provider, api_key: b.api_key, remove_key: b.remove_key === true, model: b.model, default_reply: b.default_reply, push_opener: b.push_opener });
+  res.json(await connector.view(req.companyId, baseUrl(req)));
+}));
+router.post('/line/ai/test', company, admin, send(async (req, res) => {
+  const b = req.body || {};
+  res.json(await connector.testAi(req.companyId, { provider: b.provider, api_key: b.api_key, model: b.model }));
+}));
+router.post('/line/groups/:gid/test', company, admin, send(async (req, res) => {
+  const [[g]] = await pool.query(`SELECT * FROM line_groups WHERE id = ? AND company_id = ?`, [intParam(req.params.gid), req.companyId]);
+  if (!g) return res.status(404).json({ error: 'ไม่พบกลุ่มนี้' });
+  const lb = require('../lib/lineBots');
+  const bot = await lb.get(g.bot_id);
+  const { token } = lb.keysOf(bot);
+  if (!token) return res.status(409).json({ error: 'บอทของกลุ่มนี้ยังไม่พร้อม' });
+  const cost = Math.max(1, Number(g.members) || 1);
+  const room = await lb.room(bot, req.companyId, cost);
+  if (!room.ok) return res.status(409).json({ error: room.reason });
+  const s = await store.settings(req.companyId);
+  await require('../lib/lineApi').push(token, g.group_id, [{ type: 'text', text: `ทดสอบจาก KSS Dashboard: ${s.bot_name || 'ผู้ช่วย'}เชื่อมกับกลุ่มนี้แล้วค่ะ` }]);
+  await lb.charge({ groupRowId: g.id, botId: bot.id, companyId: req.companyId, cost });
+  res.json({ ok: true });
 }));
 
 module.exports = router;
