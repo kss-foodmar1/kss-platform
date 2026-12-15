@@ -635,6 +635,7 @@
     const curModel = sameProv && ai.model ? ai.model : models[0] || '';
     ca.innerHTML = `<div class="row between"><h2>3. AI ที่ใช้ตอบคำถาม</h2>${ai.provider === 'none' ? '<span class="pill mute">ไม่ใช้ AI</span>' : `<span class="pill good">${esc(conn.providers[ai.provider].label)}</span>`}</div>
       <p class="hint">เลือก AI ที่บริษัทใช้อยู่แล้วและใส่ API key ของบริษัทเอง ถ้าไม่ใส่ ผู้ช่วยยังตามงานได้ปกติ และตอบคำถามด้วยข้อความตั้งต้นด้านล่าง</p>
+      <p class="hint">AI ตอบจากข้อมูลใน KSS Dashboard ของบริษัทนี้เท่านั้น และเปิดรายงานที่ทีมบันทึกไว้ได้ กลุ่ม LINE ที่ผูกกับสาขาเดียวจะเห็นเฉพาะตัวเลขของสาขานั้น ตัวเลขที่ใช้ตอบจะส่งไปให้ผู้ให้บริการ AI ที่เลือกไว้ประมวลผล</p>
       <form id="aif" class="stack" style="gap:12px;max-width:620px" autocomplete="off">
         <div class="seg" id="aiprov">${Object.entries(conn.providers).map(([k, p]) => `<button type="button" data-v="${k}" class="${k === prov ? 'on' : ''}">${esc(k === 'none' ? 'ไม่ใช้ AI' : p.label)}</button>`).join('')}</div>
         ${prov !== 'none' ? `
