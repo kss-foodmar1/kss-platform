@@ -273,7 +273,7 @@
       <div class="filters">
         <label>ช่วงเวลา <select id="frange"><option value="">ตามที่ตั้งในแต่ละรายงาน</option>${ranges.map(([k, l]) => `<option value="${k}" ${f.range === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         ${f.range === 'custom' ? `<label>จาก <input type="date" id="ffrom" value="${esc(f.from)}"></label><label>ถึง <input type="date" id="fto" value="${esc(f.to)}"></label>` : ''}
-        <details class="menu"><summary class="btn small">${f.outlets.length ? `สาขา: ${esc(f.outlets.map(outletName).join(', '))}` : 'ทุกสาขา'} ▾</summary><div class="menu-list">${meta.outlets.filter((o) => o.active !== false).map((o) => `<label class="row" style="gap:8px"><input type="checkbox" data-fout="${o.id}" ${f.outlets.includes(o.id) ? 'checked' : ''}> ${esc(o.name)}</label>`).join('')}<button id="fall">ทุกสาขา</button></div></details>
+        <details class="menu"><summary class="btn small">${f.outlets.length ? `สาขา: ${esc(f.outlets.map(outletName).join(', '))}` : 'ทุกสาขา'} ▾</summary><div class="menu-list">${meta.outlets.filter((o) => o.active !== false).map((o) => `<label class="row" style="gap:8px"><input type="checkbox" data-fout="${o.id}" ${f.outlets.includes(o.id) ? 'checked' : ''}> ${esc(o.name)}</label>`).join('')}<div class="row" style="gap:6px;margin-top:6px"><button id="fall">ทุกสาขา</button><button id="fapply" class="btn small primary">ใช้ตัวกรอง</button></div></div></details>
         ${f.range || f.outlets.length ? '<button class="btn small ghost" id="freset">ล้างตัวกรอง</button>' : ''}
       </div>
       ${r.items.length ? `<div class="dgrid">${r.items.map((it, i) => `<div class="card rcard size-${it.size}" data-i="${i}">
@@ -306,7 +306,8 @@
     const fr = m.querySelector('#frange');
     fr.onchange = () => { f.range = fr.value; if (f.range === 'custom' && !f.from) { const t = new Date(Date.now() - 86400000); f.to = t.toISOString().slice(0, 10); f.from = new Date(t.getTime() - 27 * 86400000).toISOString().slice(0, 10); } render(); };
     ['ffrom', 'fto'].forEach((k) => { const el = m.querySelector('#' + k); if (el) el.onchange = () => { f[k === 'ffrom' ? 'from' : 'to'] = el.value; render(); }; });
-    m.querySelectorAll('[data-fout]').forEach((c) => (c.onchange = () => { const oid = Number(c.dataset.fout); f.outlets = c.checked ? [...f.outlets, oid] : f.outlets.filter((x) => x !== oid); render(); }));
+    const pick = () => [...m.querySelectorAll('[data-fout]')].filter((c) => c.checked).map((c) => Number(c.dataset.fout));
+    const fap = m.querySelector('#fapply'); if (fap) fap.onclick = () => { f.outlets = pick(); render(); };
     const fa = m.querySelector('#fall'); if (fa) fa.onclick = () => { f.outlets = []; render(); };
     const rs = m.querySelector('#freset'); if (rs) rs.onclick = () => { S.dashFilter = null; render(); };
     // per-card actions
@@ -334,7 +335,7 @@
         <td><a href="#/reports/${r.id}/edit"><b>${esc(r.name)}</b></a></td>
         <td>${esc((meta.sources[r.spec.source] || {}).label || r.spec.source)}</td><td>${esc(meta.charts[r.spec.chart] || r.spec.chart)}</td>
         <td class="nowrap"><select data-add="${r.id}" aria-label="เพิ่มเข้าแดชบอร์ด"><option value="">เพิ่มเข้าแดชบอร์ด…</option>${dashOpts}</select>
-          <button class="btn small ghost" data-del="${r.id}" data-name="${esc(r.name)}">ลบ</button></td></tr>`).join('')}</tbody></table></div>`
+          ${S.me.can_admin ? `<button class="btn small ghost" data-del="${r.id}" data-name="${esc(r.name)}">ลบ</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">ยังไม่มีรายงาน</div>'}</div>`;
     const rq = m.querySelector('#rq');
     rq.oninput = () => { S.rq = rq.value; clearTimeout(S.rqT); S.rqT = setTimeout(() => { render().then(() => { const x = document.getElementById('rq'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }); }, 250); };
@@ -560,7 +561,7 @@
           <li>เลือก Provider แล้วเลือก channel แบบ <b>Messaging API</b> ของ OA นี้ (ถ้ายังไม่มี ให้เปิดใช้ Messaging API ใน LINE Official Account Manager ก่อน)</li>
           <li>แท็บ <b>Basic settings</b>: คัดลอก <b>Channel secret</b></li>
           <li>แท็บ <b>Messaging API</b>: กด Issue ที่ <b>Channel access token</b> แล้วคัดลอก</li>
-          <li>วางทั้งสองช่องด้านขวา แล้วกดเชื่อม</li></ol>${connForm}</div>`;
+          <li>วาง Channel secret และ Channel access token ในสองช่องนี้ แล้วกดเชื่อม</li></ol>${connForm}</div>`;
     } else {
       const lastOk = !!b.last_event_at;
       cc.innerHTML = `<div class="row between"><h2>1. LINE OA ของร้าน</h2>${lastOk ? `<span class="pill good">LINE ส่งข้อมูลมาล่าสุด ${ago(b.last_event_at)}</span>` : '<span class="pill warn">ยังไม่มีข้อมูลจาก LINE ทำขั้น webhook ด้านล่าง</span>'}</div>
@@ -601,16 +602,16 @@
       const rows = groups.map((g) => {
         const own = g.bot_id === b.id;
         const regs = setup.members.filter((x) => x.line_group_id === g.id && x.role);
-        return `<tr><td><b>${esc(g.label)}</b><div class="note">${regs.length} คนลงทะเบียน${g.members ? ` จาก ${g.members} คน` : ''}${own ? '' : ' · ยังอยู่กับ OA ของ KSS (เดิม)'}</div></td>
+        return `<tr><td><b>${esc(g.label)}</b><div class="note">${regs.length} คนลงทะเบียน${g.members ? ` จาก ${g.members} คน` : ''}${own ? (g.enabled ? '' : ' · <b>รอเปิดใช้</b>') : ` · ยังอยู่กับ OA ของ KSS (เดิม) ถ้าจะย้าย ให้เชิญ ${esc(b.display_name || b.name)} เข้ากลุ่มนี้ แล้วนำ OA เดิมออก`}</div></td>
           <td><select data-gmode="${g.id}" aria-label="กลุ่มนี้ของ"><option value="all" ${g.mode !== 'outlet' ? 'selected' : ''}>รวมทุกสาขา</option>${outlets.map((o) => `<option value="${o.id}" ${g.mode === 'outlet' && g.outlet_id === o.id ? 'selected' : ''}>เฉพาะ ${esc(o.name)}</option>`).join('')}</select></td>
           <td>${regs.map((x) => `<span class="pill mute" style="margin:2px">${esc(x.display_name || 'ไม่ทราบชื่อ')} · ${ROLE[x.role]}</span>`).join('') || '<span class="note">ให้ทุกคนพิมพ์ "ลงทะเบียน" ในกลุ่ม</span>'}</td>
-          <td>${own ? `<button class="btn small" data-gtest="${g.id}">ส่งข้อความทดสอบ</button>` : ''}</td></tr>`;
+          <td>${own ? (g.enabled ? `<div class="row" style="gap:6px"><button class="btn small" data-gtest="${g.id}">ส่งข้อความทดสอบ</button><button class="btn small ghost" data-gon="${g.id}" data-v="0">ปิดใช้</button></div>` : `<button class="btn small primary" data-gon="${g.id}" data-v="1">เปิดใช้กลุ่มนี้</button>`) : ''}</td></tr>`;
       }).join('');
       cg.innerHTML = `<h2>2. เชิญ OA เข้ากลุ่ม LINE</h2>
         <div class="grid g32" style="align-items:start"><ol class="howto">
           <li>เพิ่ม <b>${esc(b.display_name || b.name)}</b> เป็นเพื่อน (สแกน QR${b.basic_id ? ` หรือค้นหา ${esc(b.basic_id)}` : ''})</li>
           <li>เชิญ OA เข้ากลุ่ม LINE จะเป็นกลุ่มผู้จัดการทุกสาขา หรือกลุ่มของแต่ละสาขาก็ได้ ระบบผูกกลุ่มให้เอง ไม่ต้องพิมพ์รหัส</li>
-          <li>เลือกด้านล่างว่ากลุ่มนี้รวมทุกสาขา หรือเป็นของสาขาไหน</li>
+          <li>กลุ่มใหม่จะขึ้นด้านล่างแบบ <b>รอเปิดใช้</b> เลือกว่ากลุ่มนี้รวมทุกสาขาหรือเป็นของสาขาไหน แล้วกด <b>เปิดใช้กลุ่มนี้</b> (กลุ่มที่ยังไม่เปิดจะไม่เห็นตัวเลขและไม่ถูกตามงาน)</li>
           <li>ทุกคนในกลุ่มพิมพ์ <b>ลงทะเบียน</b> แล้วแตะเลือกว่าดูแลเรื่องไหน ครั้งเดียวพอ</li></ol>
           <div class="stack" style="align-items:center;gap:8px">${b.friend_url ? `${qrImg(b.friend_url)}<a class="btn small" href="${esc(b.friend_url)}" target="_blank" rel="noopener">เปิดลิงก์เพิ่มเพื่อน</a>` : '<div class="note">LINE ยังไม่ส่ง Basic ID ของ OA มา ค้นหาชื่อ OA ในแอป LINE แทนได้</div>'}</div></div>
         ${groups.length ? `<div class="tw" style="margin-top:12px"><table class="t"><thead><tr><th>กลุ่ม</th><th>กลุ่มนี้ของ</th><th>คนที่ลงทะเบียน</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">ยังไม่มีกลุ่ม พอเชิญ OA เข้ากลุ่มแล้ว กลุ่มจะขึ้นที่นี่</div>'}
@@ -619,6 +620,7 @@
         const val = sel.value;
         try { await api(`/line/groups/${sel.dataset.gmode}`, { method: 'PUT', body: val === 'all' ? { mode: 'all' } : { mode: 'outlet', outlet_id: Number(val) } }); toast('บันทึกแล้ว'); } catch (e) { toast(e.message); }
       }));
+      cg.querySelectorAll('[data-gon]').forEach((bt) => (bt.onclick = async () => { bt.disabled = true; try { await api(`/line/groups/${bt.dataset.gon}`, { method: 'PUT', body: { enabled: bt.dataset.v === '1' } }); toast(bt.dataset.v === '1' ? 'เปิดใช้กลุ่มแล้ว' : 'ปิดใช้กลุ่มแล้ว'); render(); } catch (e) { toast(e.message); bt.disabled = false; } }));
       cg.querySelectorAll('[data-gtest]').forEach((bt) => (bt.onclick = async () => { bt.disabled = true; try { await api(`/line/groups/${bt.dataset.gtest}/test`, { method: 'POST', body: {} }); toast('ส่งข้อความทดสอบแล้ว ดูในกลุ่ม LINE'); } catch (e) { toast(e.message); } bt.disabled = false; }));
       document.getElementById('greload').onclick = () => render();
     }
@@ -638,21 +640,22 @@
         ${prov !== 'none' ? `
           <label class="f">API key<input type="password" name="api_key" autocomplete="off" placeholder="${sameProv && ai.has_key ? `บันทึกไว้แล้ว ${esc(ai.key_hint)} ใส่ใหม่เพื่อเปลี่ยน` : esc(P.key_hint || '')}"></label>
           <div class="note">ขอ key ได้ที่ <a href="${esc(P.key_url)}" target="_blank" rel="noopener">${esc(P.key_url.replace(/^https:\/\//, ''))}</a> · เก็บแบบเข้ารหัส ไม่แสดงเต็มอีก</div>
-          <label class="f">รุ่น<select name="model">${models.map((x) => `<option ${x === curModel ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+          <label class="f">รุ่น<select name="model">${models.map((x) => `<option value="${esc(x)}" ${x === curModel ? 'selected' : ''}>${esc((P.model_labels || {})[x] ? `${P.model_labels[x]} (${x})` : x)}</option>`).join('')}</select></label>
+          <div class="note">ร้านจ่ายค่า AI เองตามการใช้งาน รุ่นที่ฉลาดกว่าคิดเงินต่อคำถามแพงกว่า</div>
           ${sameProv && ai.check_note ? `<div class="note">ทดสอบล่าสุด: ${esc(ai.check_note)}${ai.checked_at ? ` (${ago(ai.checked_at)})` : ''}</div>` : ''}
           <div id="aitest"></div>` : ''}
-        <label class="f">ข้อความตั้งต้น เมื่อไม่ได้ใช้ AI หรือ AI ตอบไม่ได้<textarea name="default_reply" rows="3" maxlength="1000" placeholder="${esc(ai.default_reply_placeholder)}">${esc(ai.default_reply)}</textarea></label>
-        <label class="f">ประโยคเปิดรอบตามงาน (ไม่ใส่ = ใช้ประโยคมาตรฐาน)<input type="text" name="push_opener" maxlength="300" value="${esc(ai.push_opener)}" placeholder="เช่น สวัสดีค่ะทุกคน รอบนี้มีเรื่องค้างตามนี้นะคะ"></label>
+        <label class="f">ข้อความตั้งต้น เมื่อไม่ได้ใช้ AI หรือ AI ตอบไม่ได้<textarea name="default_reply" rows="3" maxlength="1000" placeholder="${esc(ai.default_reply_placeholder)}">${esc(st.draftReply ?? ai.default_reply)}</textarea></label>
+        <label class="f">ประโยคเปิดรอบตามงาน (ไม่ใส่ = ใช้ประโยคมาตรฐาน)<input type="text" name="push_opener" maxlength="300" value="${esc(st.draftOpener ?? ai.push_opener)}" placeholder="เช่น สวัสดีค่ะทุกคน รอบนี้มีเรื่องค้างตามนี้นะคะ"></label>
         <div class="row"><button class="btn primary">บันทึก</button>${prov !== 'none' ? '<button type="button" class="btn" id="aitestb">ทดสอบ key</button>' : ''}${sameProv && ai.has_key ? '<button type="button" class="btn ghost danger" id="airm">ลบ key</button>' : ''}</div>
       </form>`;
-    ca.querySelectorAll('#aiprov button').forEach((x) => (x.onclick = () => { st.provider = x.dataset.v; render(); }));
+    ca.querySelectorAll('#aiprov button').forEach((x) => (x.onclick = () => { const fm = document.getElementById('aif'); st.draftReply = fm.default_reply.value; st.draftOpener = fm.push_opener.value; st.provider = x.dataset.v; render(); }));
     const f = document.getElementById('aif');
     const body = () => ({ provider: prov, api_key: f.api_key ? f.api_key.value.trim() : '', model: f.model ? f.model.value : '', default_reply: f.default_reply.value, push_opener: f.push_opener.value });
     f.onsubmit = async (e) => {
       e.preventDefault();
       const x = body();
       if (prov !== 'none' && !x.api_key && !(sameProv && ai.has_key)) return toast('ใส่ API key ก่อน หรือเลือก "ไม่ใช้ AI"');
-      try { await api('/line/ai', { method: 'PUT', body: x }); st.provider = null; toast('บันทึกแล้ว'); render(); } catch (err) { toast(err.message); }
+      try { await api('/line/ai', { method: 'PUT', body: x }); st.provider = null; st.draftReply = null; st.draftOpener = null; toast('บันทึกแล้ว'); render(); } catch (err) { toast(err.message); }
     };
     const tb = document.getElementById('aitestb');
     if (tb) tb.onclick = async () => {
@@ -672,7 +675,7 @@
         <div class="stack" style="gap:6px">${Object.entries(r.jobs).map(([k, l]) => `<label class="row" style="gap:8px"><input type="checkbox" name="jobs" value="${k}" ${s.jobs.includes(k) ? 'checked' : ''} ${dis}> ${JOB_ICON[k]} ${esc(l)}</label>`).join('')}</div>
         <div class="grid g2" style="gap:10px">
           <label class="f">ชื่อที่ผู้ช่วยใช้เรียกตัวเอง<input type="text" name="bot_name" value="${esc(s.bot_name)}" maxlength="40" ${dis}></label>
-          <label class="f">ตามทุกกี่ชั่วโมง<input type="number" name="chase_every_hours" min="1" max="12" value="${s.chase_every_hours}" ${dis}></label>
+          <label class="f">ตามทุกกี่ชั่วโมง<input type="number" name="chase_every_hours" min="1" max="12" value="${s.chase_every_hours}" ${dis}><span class="note">LINE นับข้อความตามจำนวนคนในกลุ่ม เช่น กลุ่ม 10 คน ตามวันละ 2 รอบ ใช้ราว 600 ข้อความต่อเดือน</span></label>
           <label class="f">แจ้งหัวหน้าเมื่อค้างเกิน (ชม.)<input type="number" name="escalate_after_hours" min="2" max="168" value="${s.escalate_after_hours}" ${dis}></label>
           <label class="f">ราคาขึ้นเกินกี่ %<input type="number" name="price_jump_pct" min="1" max="100" step="0.5" value="${s.price_jump_pct}" ${dis}></label>
           <label class="f">เริ่มตามกี่โมง<input type="number" name="work_start" min="0" max="23" value="${s.work_start}" ${dis}></label>

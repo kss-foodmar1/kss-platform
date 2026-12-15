@@ -242,6 +242,8 @@ details.menu > summary::-webkit-details-marker { display: none; }
 textarea { font: inherit; }
 
 @media (max-width: 960px) {
+  .btn.small, .chip, .menu-sizes button, .menu-list button, .seg button, details.menu > summary { min-height: 44px; }
+  .menu-list label { min-height: 44px; align-items: center; }
   .dgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .size-l, .size-m { grid-column: span 2; }
   .builder { grid-template-columns: 1fr; }

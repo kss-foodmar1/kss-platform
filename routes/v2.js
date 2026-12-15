@@ -113,7 +113,7 @@ router.put('/reports/saved/:id', company, send(async (req, res) => {
   const b = req.body || {};
   res.json({ report: await dash.saveReport(req.companyId, { id: intParam(req.params.id), name: b.name, spec: b.spec }, req.user.id) });
 }));
-router.delete('/reports/saved/:id', company, send(async (req, res) => { await dash.removeReport(req.companyId, intParam(req.params.id)); res.json({ ok: true }); }));
+router.delete('/reports/saved/:id', company, admin, send(async (req, res) => { await dash.removeReport(req.companyId, intParam(req.params.id)); res.json({ ok: true }); }));
 router.get('/dashboards', company, send(async (req, res) => res.json({ dashboards: await dash.list(req.companyId) })));
 router.post('/dashboards', company, send(async (req, res) => res.json({ dashboard: await dash.create(req.companyId, req.body || {}) })));
 router.get('/dashboards/:id', company, send(async (req, res) => {
@@ -180,7 +180,7 @@ async function setupView(req) {
   const steps = {
     fmh: { done: !!req.company.has_key || req.company.data_source === 'demo', demo: req.company.data_source === 'demo', purchases_to: fresh.purchases.last, rows: fresh.purchases.rows },
     pos: { done: fresh.sales.rows > 0, uploads: posUploads, sales_to: fresh.sales.last, profiles: ov && ov.profiles ? ov.profiles : [] },
-    line: { done: own.connected && groups.some((g) => g.bot_id === own.bot.id), connector: own, groups: groups.map((g) => ({ ...g, enabled: !!g.enabled, mode: g.mode || 'all' })), codes: codes.filter((c) => !c.used_group_id && new Date(c.expires) > new Date()), bot: bot ? { id: bot.id, name: bot.display_name || bot.name, basic_id: bot.basic_id || '', friend_url: friendUrl } : null },
+    line: { done: own.connected && groups.some((g) => g.bot_id === own.bot.id && g.enabled), connector: own, groups: groups.map((g) => ({ ...g, enabled: !!g.enabled, mode: g.mode || 'all' })), codes: codes.filter((c) => !c.used_group_id && new Date(c.expires) > new Date()), bot: bot ? { id: bot.id, name: bot.display_name || bot.name, basic_id: bot.basic_id || '', friend_url: friendUrl } : null },
   };
   return {
     steps,
@@ -232,8 +232,8 @@ router.post('/line/code', company, admin, send(async (req, res) => {
   res.json({ code: c.code, expires: c.expires });
 }));
 router.put('/line/groups/:gid', company, admin, send(async (req, res) => {
-  const { mode, outlet_id } = req.body || {};
-  await v2line.setGroup(req.companyId, intParam(req.params.gid), { mode, outlet_id });
+  const { mode, outlet_id, enabled } = req.body || {};
+  await v2line.setGroup(req.companyId, intParam(req.params.gid), { mode, outlet_id, enabled });
   res.json({ ok: true });
 }));
 router.put('/line/members/:mid', company, admin, send(async (req, res) => {

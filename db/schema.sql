@@ -755,7 +755,7 @@ CREATE TABLE IF NOT EXISTS v2_settings (
   package VARCHAR(20) NOT NULL DEFAULT 'starter',
   bot_name VARCHAR(40) NOT NULL DEFAULT 'โชโกะ',
   jobs VARCHAR(120) NOT NULL DEFAULT 'receiving,short,count,approval,price',
-  chase_every_hours INT NOT NULL DEFAULT 4,
+  chase_every_hours INT NOT NULL DEFAULT 6,
   escalate_after_hours INT NOT NULL DEFAULT 24,
   work_start TINYINT NOT NULL DEFAULT 9,
   work_end TINYINT NOT NULL DEFAULT 20,
