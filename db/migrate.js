@@ -478,6 +478,41 @@ async function upgradeCacheGzip() {
   }
 }
 
+async function lineFreshStart() {
+  // Dec 2026: Sukit asked to cut every LINE connection and start again (no group
+  // was really in use). 2.0 now runs only on each company's own LINE OA. This
+  // clears every LINE group binding and every company OA (keys included), on
+  // staging only and only once. The KSS central bot row, FMH/POS data and the
+  // companies' settings stay. Production is untouched until Sukit says ship.
+  const env = String(process.env.RAILWAY_ENVIRONMENT_NAME || process.env.RAILWAY_ENVIRONMENT || '').toLowerCase();
+  const branch = String(process.env.RAILWAY_GIT_BRANCH || '').toLowerCase();
+  // LINE_FRESH_START=yes runs it where Railway names no environment; production
+  // needs the explicit value 'production', so a stray flag can't wipe it.
+  const flag = String(process.env.LINE_FRESH_START || '').toLowerCase();
+  const isProd = env === 'production' || branch === 'main';
+  if (isProd ? flag !== 'production' : !(env || flag === 'yes')) return;
+  const mark = 'line_fresh_start_2026_12';
+  const [[done]] = await pool.query(`SELECT setting_key FROM app_settings WHERE setting_key = ?`, [mark]);
+  if (done) return;
+  const counts = {};
+  for (const [label, sql] of [
+    ['line_group_sent', `DELETE FROM line_group_sent`],
+    ['line_usage_group (this month)', `DELETE FROM line_usage_group WHERE month = '${new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 7)}'`],
+    ['v2_line_members', `DELETE FROM v2_line_members`],
+    ['v2_line_groups', `DELETE FROM v2_line_groups`],
+    ['line_bind_codes', `DELETE FROM line_bind_codes`],
+    ['line_groups', `DELETE FROM line_groups`],
+    ['v2_line_connectors', `DELETE FROM v2_line_connectors`],
+    ['line_bots (company OA)', `DELETE FROM line_bots WHERE kind <> 'central'`],
+    ['company_line', `UPDATE company_line SET channel_secret_enc = NULL, access_token_enc = NULL, group_id = NULL, enabled = 0, bind_code = NULL WHERE channel_secret_enc IS NOT NULL OR access_token_enc IS NOT NULL OR group_id IS NOT NULL OR enabled = 1`],
+  ]) {
+    const [r] = await pool.query(sql);
+    counts[label] = r.affectedRows;
+  }
+  await pool.query(`INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)`, [mark, JSON.stringify({ at: new Date().toISOString(), env, counts })]);
+  console.log('  LINE fresh start (staging): cleared', JSON.stringify(counts));
+}
+
 async function main() {
   const n = await runSchemaFile();
   console.log(`Schema: ${n} statement(s) applied.`);
@@ -497,6 +532,7 @@ async function main() {
   await upgradeLineQuota();
   await upgradeLineSummary();
   await upgradeLineGroups();
+  await lineFreshStart();
   await upgradeSupportKinds();
   await upgradeMarketing();
   // First run with the saved-data fallback: every cache that has rows today

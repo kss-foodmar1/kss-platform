@@ -98,8 +98,9 @@
     const m = shell(page);
     m.innerHTML = '<div class="note">กำลังโหลด…</div>';
     try {
-      if (page === 'reports' && rest[0] === 'new') await pageAddReport(m, Number(rest[1]) || 0);
-      else if (page === 'reports' && (rest[0] === 'build' || rest[1] === 'edit')) await pageBuilder(m, rest);
+      if (page === 'reports' && rest[0] === 'new' && S.me.can_admin) await pageAddReport(m, Number(rest[1]) || 0);
+      else if (page === 'reports' && rest[1] === 'edit' && !S.me.can_admin) await pageBuilder(m, rest);
+      else if (page === 'reports' && (rest[0] === 'build' || rest[1] === 'edit') && S.me.can_admin) await pageBuilder(m, rest);
       else if (page === 'reports') await pageReportList(m);
       else if (page === 'chase') await pageChase(m);
       else if (page === 'line' || page === 'bot') await pageLine(m);
@@ -266,10 +267,10 @@
     const outletName = (oid) => (meta.outlets.find((o) => o.id === oid) || {}).name || '';
     m.innerHTML = `${banner}
       <div class="top"><div class="dtitle"><select id="dpick" aria-label="เลือกแดชบอร์ด">${r.dashboards.map((x) => `<option value="${x.id}" ${x.id === d.id ? 'selected' : ''}>${esc(x.name)}${x.is_default ? ' ★' : ''}</option>`).join('')}</select>
-        <details class="menu"><summary class="btn small ghost" aria-label="จัดการแดชบอร์ด">จัดการ ▾</summary><div class="menu-list">
+        ${S.me.can_admin ? `<details class="menu"><summary class="btn small ghost" aria-label="จัดการแดชบอร์ด">จัดการ ▾</summary><div class="menu-list">
           <button data-dact="new">สร้างแดชบอร์ดใหม่</button><button data-dact="copy">ทำสำเนาแดชบอร์ดนี้</button><button data-dact="rename">เปลี่ยนชื่อ</button>
-          ${d.is_default ? '' : '<button data-dact="default">ตั้งเป็นหน้าแรก</button>'}${S.me.can_admin && r.dashboards.length > 1 ? '<button data-dact="delete" class="danger">ลบแดชบอร์ดนี้</button>' : ''}</div></details></div>
-        <div class="tools"><a class="btn primary" href="#/reports/new/${d.id}">+ เพิ่มรายงาน</a></div></div>
+          ${d.is_default ? '' : '<button data-dact="default">ตั้งเป็นหน้าแรก</button>'}${r.dashboards.length > 1 ? '<button data-dact="delete" class="danger">ลบแดชบอร์ดนี้</button>' : ''}</div></details>` : ''}</div>
+        <div class="tools">${S.me.can_admin ? `<a class="btn primary" href="#/reports/new/${d.id}">+ เพิ่มรายงาน</a>` : ''}</div></div>
       <div class="filters">
         <label>ช่วงเวลา <select id="frange"><option value="">ตามที่ตั้งในแต่ละรายงาน</option>${ranges.map(([k, l]) => `<option value="${k}" ${f.range === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>
         ${f.range === 'custom' ? `<label>จาก <input type="date" id="ffrom" value="${esc(f.from)}"></label><label>ถึง <input type="date" id="fto" value="${esc(f.to)}"></label>` : ''}
@@ -278,13 +279,13 @@
       </div>
       ${r.items.length ? `<div class="dgrid">${r.items.map((it, i) => `<div class="card rcard size-${it.size}" data-i="${i}">
           <div class="rhead"><div><h2>${esc(it.name)}</h2><div class="hint">${it.data ? esc(rangeText(it.data)) : ''}</div></div>
-          <details class="menu"><summary class="btn small ghost" aria-label="ตัวเลือกรายงาน">⋯</summary><div class="menu-list right">
+          ${S.me.can_admin ? `<details class="menu"><summary class="btn small ghost" aria-label="ตัวเลือกรายงาน">⋯</summary><div class="menu-list right">
             <a href="#/reports/${it.report_id}/edit">แก้ไขรายงาน</a>
             <div class="menu-sizes">ขนาด ${['s', 'm', 'l'].map((z) => `<button data-size="${z}" class="${it.size === z ? 'on' : ''}">${{ s: 'เล็ก', m: 'กลาง', l: 'ใหญ่' }[z]}</button>`).join('')}</div>
             ${i > 0 ? '<button data-move="-1">เลื่อนไปก่อนหน้า</button>' : ''}${i < r.items.length - 1 ? '<button data-move="1">เลื่อนไปถัดไป</button>' : ''}
-            <button data-remove class="danger">เอาออกจากแดชบอร์ดนี้</button></div></details></div>
+            <button data-remove class="danger">เอาออกจากแดชบอร์ดนี้</button></div></details>` : ''}</div>
           <div class="rbody"></div></div>`).join('')}</div>`
-        : `<div class="card empty">แดชบอร์ดนี้ยังว่าง <a href="#/reports/new/${d.id}">เพิ่มรายงานแรก</a></div>`}`;
+        : `<div class="card empty">แดชบอร์ดนี้ยังว่าง ${S.me.can_admin ? `<a href="#/reports/new/${d.id}">เพิ่มรายงานแรก</a>` : 'ผู้ดูแลของร้านเพิ่มรายงานได้'}</div>`}`;
     r.items.forEach((it, i) => {
       const body = m.querySelector(`[data-i="${i}"] .rbody`);
       if (it.error) body.innerHTML = `<div class="err">${esc(it.error)}</div>`;
@@ -328,14 +329,14 @@
     const q = (S.rq || '').toLowerCase();
     const shown = reports.filter((r) => !q || r.name.toLowerCase().includes(q));
     const dashOpts = dashboards.map((x) => `<option value="${x.id}">${esc(x.name)}</option>`).join('');
-    m.innerHTML = `<div class="top"><div><h1>รายงาน</h1><div class="sub">รายงานทั้งหมดของบริษัท รายงานหนึ่งวางได้หลายแดชบอร์ด</div></div>
-      <div class="tools"><a class="btn primary" href="#/reports/new/${S.lastDash || ''}">+ สร้างรายงาน</a></div></div>
+    m.innerHTML = `<div class="top"><div><h1>รายงาน</h1><div class="sub">รายงานทั้งหมดของบริษัท รายงานหนึ่งวางได้หลายแดชบอร์ด${S.me.can_admin ? '' : ' ผู้ดูแลของร้านเป็นคนสร้างและแก้ไข'}</div></div>
+      <div class="tools">${S.me.can_admin ? `<a class="btn primary" href="#/reports/new/${S.lastDash || ''}">+ สร้างรายงาน</a>` : ''}</div></div>
       <div class="card"><input type="search" id="rq" placeholder="ค้นหาชื่อรายงาน" value="${esc(S.rq || '')}" style="width:100%;max-width:320px;margin-bottom:10px">
       ${shown.length ? `<div class="tw"><table class="t"><thead><tr><th>ชื่อรายงาน</th><th>ข้อมูล</th><th>แสดงเป็น</th><th></th></tr></thead><tbody>${shown.map((r) => `<tr>
         <td><a href="#/reports/${r.id}/edit"><b>${esc(r.name)}</b></a></td>
         <td>${esc((meta.sources[r.spec.source] || {}).label || r.spec.source)}</td><td>${esc(meta.charts[r.spec.chart] || r.spec.chart)}</td>
-        <td class="nowrap"><select data-add="${r.id}" aria-label="เพิ่มเข้าแดชบอร์ด"><option value="">เพิ่มเข้าแดชบอร์ด…</option>${dashOpts}</select>
-          ${S.me.can_admin ? `<button class="btn small ghost" data-del="${r.id}" data-name="${esc(r.name)}">ลบ</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        <td class="nowrap">${S.me.can_admin ? `<select data-add="${r.id}" aria-label="เพิ่มเข้าแดชบอร์ด"><option value="">เพิ่มเข้าแดชบอร์ด…</option>${dashOpts}</select>
+          <button class="btn small ghost" data-del="${r.id}" data-name="${esc(r.name)}">ลบ</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
         : '<div class="empty">ยังไม่มีรายงาน</div>'}</div>`;
     const rq = m.querySelector('#rq');
     rq.oninput = () => { S.rq = rq.value; clearTimeout(S.rqT); S.rqT = setTimeout(() => { render().then(() => { const x = document.getElementById('rq'); if (x) { x.focus(); x.setSelectionRange(x.value.length, x.value.length); } }); }, 250); };
@@ -395,7 +396,7 @@
     }
     spec.outlets = spec.outlets || [];
     const { dashboards } = await api('/dashboards');
-    m.innerHTML = `<div class="top"><div><a href="${editing ? '#/reports' : `#/reports/new/${dashId}`}" class="note back">← กลับ</a><h1>${editing ? 'แก้ไขรายงาน' : 'สร้างรายงาน'}</h1></div></div>
+    m.innerHTML = `<div class="top"><div><a href="${editing ? '#/reports' : `#/reports/new/${dashId}`}" class="note back">← กลับ</a><h1>${!S.me.can_admin ? 'ดูรายงาน' : editing ? 'แก้ไขรายงาน' : 'สร้างรายงาน'}</h1></div></div>
       <div class="builder"><form class="card bform" id="bf" autocomplete="off"></form>
         <div class="card bprev"><input type="text" id="bname" class="bname" maxlength="80" aria-label="ชื่อรายงาน"><div class="hint" id="brange"></div><div id="bout" class="rbody"></div></div></div>`;
     const form = m.querySelector('#bf'), out = m.querySelector('#bout'), nameEl = m.querySelector('#bname');
@@ -436,7 +437,7 @@
           <div class="bl">สาขา</div><div class="chips">${chip('outlets', '', 'ทุกสาขา', spec.outlets.length ? 'x' : '')}${meta.outlets.filter((o) => o.active !== false).map((o) => `<button type="button" class="chip ${spec.outlets.includes(o.id) ? 'on' : ''}" data-out="${o.id}">${esc(o.name)}</button>`).join('')}</div>
         </details>
         <div class="bsave">${editing ? '' : `<label class="f">วางในแดชบอร์ด<select id="bdash">${dashboards.map((x) => `<option value="${x.id}" ${x.id === dashId || (!dashId && x.is_default) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}<option value="-1">ไม่วาง (เก็บไว้ในหน้ารายงาน)</option></select></label>`}
-          <div class="row"><button class="btn primary" type="submit">${editing ? 'บันทึก' : 'บันทึกรายงาน'}</button>${editing ? '<button type="button" class="btn ghost" id="bcopy">บันทึกเป็นรายงานใหม่</button>' : ''}</div></div>`;
+          ${S.me.can_admin ? `<div class="row"><button class="btn primary" type="submit">${editing ? 'บันทึก' : 'บันทึกรายงาน'}</button>${editing ? '<button type="button" class="btn ghost" id="bcopy">บันทึกเป็นรายงานใหม่</button>' : ''}</div>` : '<div class="note">ดูและลองปรับตัวอย่างได้ ผู้ดูแลของร้านเท่านั้นที่บันทึกการแก้ไขได้</div>'}</div>`;
       form.querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => {
         const k = b.dataset.k, v = b.dataset.v;
         if (k === 'outlets') spec.outlets = [];
@@ -463,7 +464,7 @@
           location.hash = target > 0 ? `#/d/${target}` : '#/reports';
         } catch (e) { toast(e.message); }
       };
-      form.onsubmit = (e) => { e.preventDefault(); save(false); };
+      form.onsubmit = (e) => { e.preventDefault(); if (S.me.can_admin) save(false); };
       const cp = form.querySelector('#bcopy'); if (cp) cp.onclick = () => save(true);
     };
     draw(); preview();
@@ -527,7 +528,7 @@
         <div class="card"><h2>ลองถาม${esc(name)}</h2><p class="hint">ถามแบบเดียวกับในกลุ่ม LINE ตอบจากข้อมูลของบริษัทนี้เท่านั้น</p>
           <form class="ask" id="askf"><input type="text" name="q" placeholder="เช่น สาขาไหนซื้อเกินยอดขายมากที่สุดสัปดาห์นี้"><button class="btn primary">ถาม</button></form>
           <div id="ans"></div>
-          ${ai && ai.provider !== 'none' ? '<div class="note" style="margin-top:12px">ใช้ AI key ของบริษัทเอง ค่าใช้จ่าย AI เรียกเก็บจากผู้ให้บริการ AI โดยตรง</div>' : ai ? '<div class="note" style="margin-top:12px">ยังไม่ได้ใส่ AI จึงตอบด้วยข้อความตั้งต้น</div>' : `<div class="note" style="margin-top:12px">เดือนนี้ถามไป <b>${r.usage.used}</b> จาก ${r.usage.cap} คำถาม (แพ็กเกจ ${esc(s.package)})</div>`}</div>
+          ${!can ? (r.ai_ready ? '' : '<div class="note" style="margin-top:12px">ร้านยังไม่ได้ตั้ง AI จึงยังตอบคำถามเรื่องตัวเลขไม่ได้ ผู้ดูแลของร้านตั้งได้ที่หน้านี้</div>') : ai && ai.provider !== 'none' ? '<div class="note" style="margin-top:12px">ใช้ AI key ของบริษัทเอง ค่าใช้จ่าย AI เรียกเก็บจากผู้ให้บริการ AI โดยตรง</div>' : ai ? '<div class="note" style="margin-top:12px">ยังไม่ได้ใส่ AI จึงตอบด้วยข้อความตั้งต้น</div>' : '<div class="note" style="margin-top:12px">ยังไม่ได้เชื่อม LINE OA และ AI ของร้าน จึงยังตอบคำถามไม่ได้</div>'}</div>
         <div class="card" id="cJobs"></div></div>
       <div class="card" style="margin-top:16px"><h2>คำสั่งในกลุ่ม LINE</h2><div class="tw">
         <table class="t"><tr><td><b>ลงทะเบียน</b></td><td>บอกว่าตัวเองดูแลเรื่องไหน (ผู้จัดการสาขา จัดซื้อ ผู้อนุมัติ PO หัวหน้า)</td></tr>
@@ -602,7 +603,7 @@
       const rows = groups.map((g) => {
         const own = g.bot_id === b.id;
         const regs = setup.members.filter((x) => x.line_group_id === g.id && x.role);
-        return `<tr><td><b>${esc(g.label)}</b><div class="note">${regs.length} คนลงทะเบียน${g.members ? ` จาก ${g.members} คน` : ''}${own ? (g.enabled ? '' : ' · <b>รอเปิดใช้</b>') : ` · ยังอยู่กับ OA ของ KSS (เดิม) ถ้าจะย้าย ให้เชิญ ${esc(b.display_name || b.name)} เข้ากลุ่มนี้ แล้วนำ OA เดิมออก`}</div></td>
+        return `<tr><td><b>${esc(g.label)}</b><div class="note">${regs.length} คนลงทะเบียน${g.members ? ` จาก ${g.members} คน` : ''}${g.enabled ? '' : ' · <b>รอเปิดใช้</b>'}</div></td>
           <td><select data-gmode="${g.id}" aria-label="กลุ่มนี้ของ"><option value="all" ${g.mode !== 'outlet' ? 'selected' : ''}>รวมทุกสาขา</option>${outlets.map((o) => `<option value="${o.id}" ${g.mode === 'outlet' && g.outlet_id === o.id ? 'selected' : ''}>เฉพาะ ${esc(o.name)}</option>`).join('')}</select></td>
           <td>${regs.map((x) => `<span class="pill mute" style="margin:2px">${esc(x.display_name || 'ไม่ทราบชื่อ')} · ${ROLE[x.role]}</span>`).join('') || '<span class="note">ให้ทุกคนพิมพ์ "ลงทะเบียน" ในกลุ่ม</span>'}</td>
           <td>${own ? (g.enabled ? `<div class="row" style="gap:6px"><button class="btn small" data-gtest="${g.id}">ส่งข้อความทดสอบ</button><button class="btn small ghost" data-gon="${g.id}" data-v="0">ปิดใช้</button></div>` : `<button class="btn small primary" data-gon="${g.id}" data-v="1">เปิดใช้กลุ่มนี้</button>`) : ''}</td></tr>`;
@@ -682,7 +683,7 @@
           <label class="f">เริ่มตามกี่โมง<input type="number" name="work_start" min="0" max="23" value="${s.work_start}" ${dis}></label>
           <label class="f">เลิกตามกี่โมง<input type="number" name="work_end" min="1" max="24" value="${s.work_end}" ${dis}></label>
           <label class="f">ต้องนับสต็อกทุกกี่วัน<input type="number" name="count_every_days" min="1" max="31" value="${s.count_every_days}" ${dis}></label>
-          ${r.is_kss ? `<label class="f">แพ็กเกจ (KSS)<select name="package">${Object.entries(r.packages).map(([k, p]) => `<option value="${k}" ${k === s.package ? 'selected' : ''}>${k} · ${p.questions} คำถาม/เดือน</option>`).join('')}</select></label>` : ''}
+          ${r.is_kss ? `<label class="f">แพ็กเกจ (KSS)<select name="package">${Object.entries(r.packages).map(([k, p]) => `<option value="${k}" ${k === s.package ? 'selected' : ''}>${esc(p.label)}</option>`).join('')}</select></label>` : ''}
         </div>
         ${can ? '<div class="row"><button class="btn primary">บันทึก</button><button type="button" class="btn" id="chasenow">ส่งรอบตามงานตอนนี้</button></div>' : ''}
       </form>`;

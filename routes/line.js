@@ -83,7 +83,15 @@ router.put('/companies/:id', companyAccess, send(async (req, res) => {
 }));
 
 // Groups and the codes that tie them.
-router.post('/companies/:id/codes', companyAccess, send(async (req, res) => {
+// A 2.0 company runs LINE on its own OA from the ผู้ช่วย LINE page; the old codes and
+// the KSS OA are closed to it.
+async function notV2(req, res, next) {
+  try {
+    if (await require('../lib/v2/line').isV2(req.companyId)) return res.status(409).json({ error: 'บริษัทนี้ใช้ KSS Dashboard 2.0 แล้ว ตั้ง LINE ได้ที่หน้า ผู้ช่วย LINE ด้วย LINE OA ของร้านเอง' });
+    next();
+  } catch (e) { next(e); }
+}
+router.post('/companies/:id/codes', companyAccess, notV2, send(async (req, res) => {
   const b = req.body || {};
   const available = await line.bots.botsFor(req.companyId);
   const bot = b.bot_id ? available.find((x) => x.id === intParam(b.bot_id)) : available[0];
@@ -97,10 +105,10 @@ router.get('/companies/:id/codes/:code', companyAccess, send(async (req, res) =>
 router.delete('/companies/:id/codes/:code', companyAccess, send(async (req, res) => { await line.groups.revokeCode(req.companyId, req.params.code); res.json(await viewOf(req)); }));
 router.put('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.updateGroup(req.companyId, intParam(req.params.gid), req.body || {}); res.json(await viewOf(req)); }));
 router.delete('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.removeGroup(req.companyId, intParam(req.params.gid)); res.json(await viewOf(req)); }));
-router.post('/companies/:id/groups/:gid/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: true, base: baseUrl(req), groupId: intParam(req.params.gid) }))));
-router.post('/companies/:id/groups/:gid/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId, intParam(req.params.gid)); res.json({ ok: true }); }));
-router.post('/companies/:id/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId); res.json({ ok: true }); }));
-router.post('/companies/:id/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: !!(req.body && req.body.force), base: baseUrl(req) }))));
+router.post('/companies/:id/groups/:gid/send', companyAccess, notV2, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: true, base: baseUrl(req), groupId: intParam(req.params.gid) }))));
+router.post('/companies/:id/groups/:gid/test', companyAccess, notV2, send(async (req, res) => { await line.sendTest(req.companyId, intParam(req.params.gid)); res.json({ ok: true }); }));
+router.post('/companies/:id/test', companyAccess, notV2, send(async (req, res) => { await line.sendTest(req.companyId); res.json({ ok: true }); }));
+router.post('/companies/:id/send', companyAccess, notV2, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: !!(req.body && req.body.force), base: baseUrl(req) }))));
 
 // Special bots: KSS opens the OA, so only KSS adds or changes one.
 router.post('/companies/:id/bots', companyAccess, kssOnly, send(async (req, res) => { await line.bots.addSpecial(req.companyId, req.body || {}); res.json(await viewOf(req)); }));

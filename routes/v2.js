@@ -16,7 +16,6 @@
 //   GET  /api/v2/outlets                  outlets and the raw names matched to them
 //   PUT  /api/v2/outlets/:id              { name }
 //   PUT  /api/v2/aliases/:id              { outlet_id, ignore }
-//   POST /api/v2/line/code                a code to tie one more LINE group
 //   PUT  /api/v2/line/groups/:gid         { mode, outlet_id }
 //   PUT  /api/v2/line/members/:mid        { role, outlets }
 //   DELETE /api/v2/line/members/:mid
@@ -103,30 +102,30 @@ router.get('/reports/purchases-vs-sales', company, send(async (req, res) => {
 router.get('/reports/meta', company, send(async (req, res) => res.json({ ...query.meta(), outlets: await store.outletsOf(req.companyId) })));
 router.post('/reports/run', company, send(async (req, res) => res.json(await query.run(req.companyId, (req.body || {}).spec || {}))));
 router.get('/reports/saved', company, send(async (req, res) => res.json({ reports: await dash.reportsOf(req.companyId) })));
-router.post('/reports/saved', company, send(async (req, res) => {
+router.post('/reports/saved', company, admin, send(async (req, res) => {
   const b = req.body || {};
   const r = await dash.saveReport(req.companyId, { name: b.name, spec: b.spec }, req.user.id);
   if (b.dashboard_id !== undefined) await dash.addReport(req.companyId, intParam(b.dashboard_id) || (await dash.get(req.companyId, 0)).id, r.id, b.size);
   res.json({ report: r });
 }));
-router.put('/reports/saved/:id', company, send(async (req, res) => {
+router.put('/reports/saved/:id', company, admin, send(async (req, res) => {
   const b = req.body || {};
   res.json({ report: await dash.saveReport(req.companyId, { id: intParam(req.params.id), name: b.name, spec: b.spec }, req.user.id) });
 }));
 router.delete('/reports/saved/:id', company, admin, send(async (req, res) => { await dash.removeReport(req.companyId, intParam(req.params.id)); res.json({ ok: true }); }));
 router.get('/dashboards', company, send(async (req, res) => res.json({ dashboards: await dash.list(req.companyId) })));
-router.post('/dashboards', company, send(async (req, res) => res.json({ dashboard: await dash.create(req.companyId, req.body || {}) })));
+router.post('/dashboards', company, admin, send(async (req, res) => res.json({ dashboard: await dash.create(req.companyId, req.body || {}) })));
 router.get('/dashboards/:id', company, send(async (req, res) => {
   const outlets = String(req.query.outlets || '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0);
   const range = query.normalize({ source: 'sales', range: req.query.range }).range === req.query.range ? req.query.range : null;
   res.json({ ...(await dash.render(req.companyId, intParam(req.params.id), { range, from: isoOr(req.query.from), to: isoOr(req.query.to), outlets })), dashboards: await dash.list(req.companyId) });
 }));
-router.put('/dashboards/:id', company, send(async (req, res) => {
+router.put('/dashboards/:id', company, admin, send(async (req, res) => {
   const b = req.body || {};
   res.json({ dashboard: await dash.update(req.companyId, intParam(req.params.id), { name: b.name, layout: b.layout, is_default: b.is_default === true }) });
 }));
 router.delete('/dashboards/:id', company, admin, send(async (req, res) => { await dash.remove(req.companyId, intParam(req.params.id)); res.json({ dashboards: await dash.list(req.companyId) }); }));
-router.post('/dashboards/:id/reports', company, send(async (req, res) => {
+router.post('/dashboards/:id/reports', company, admin, send(async (req, res) => {
   const b = req.body || {};
   await dash.report(req.companyId, intParam(b.report_id));
   res.json({ dashboard: await dash.addReport(req.companyId, intParam(req.params.id), intParam(b.report_id), b.size) });
@@ -161,26 +160,25 @@ async function setupView(req) {
   const id = req.companyId;
   const s = await store.settings(id);
   const pos = require('../lib/posSales');
-  const [fresh, ov, bots, codes, groups] = await Promise.all([
+  const own = await connector.view(id, baseUrl(req));
+  // Only groups on the company's own OA. 2.0 does not use KSS's shared OA.
+  const ownId = own.connected ? own.bot.id : 0;
+  const [fresh, ov, groups] = await Promise.all([
     store.freshness(id),
     pos.overview(id).catch(() => null),
-    require('../lib/lineBots').botsFor(id),
-    require('../lib/lineGroups').codesOf(id).catch(() => []),
     pool.query(
       `SELECT g.id, g.label, g.enabled, g.members, g.bot_id, v.mode, v.outlet_id,
               (SELECT COUNT(*) FROM v2_line_members m WHERE m.line_group_id = g.id AND m.role IS NOT NULL) AS registered
-       FROM line_groups g LEFT JOIN v2_line_groups v ON v.line_group_id = g.id WHERE g.company_id = ? ORDER BY g.id`, [id]).then((r) => r[0]),
+       FROM line_groups g LEFT JOIN v2_line_groups v ON v.line_group_id = g.id WHERE g.company_id = ? AND g.bot_id = ? ORDER BY g.id`, [id, ownId]).then((r) => r[0]),
   ]);
-  const [members] = await pool.query(`SELECT id, line_group_id, display_name, role, outlets, last_seen_at FROM v2_line_members WHERE company_id = ? ORDER BY id`, [id]);
-  const own = await connector.view(id, baseUrl(req));
-  const usable = bots.filter((b) => b && (b.kind === 'central' || b.active));
-  const bot = usable.find((b) => b.kind === 'special') || usable[0] || null;
-  const friendUrl = bot ? (bot.add_friend_url || (bot.basic_id ? `https://line.me/R/ti/p/${encodeURIComponent(bot.basic_id)}` : '')) : '';
+  const gids = new Set(groups.map((g) => g.id));
+  const [allMembers] = await pool.query(`SELECT id, line_group_id, display_name, role, outlets, last_seen_at FROM v2_line_members WHERE company_id = ? ORDER BY id`, [id]);
+  const members = allMembers.filter((m) => gids.has(m.line_group_id));
   const posUploads = ov && Array.isArray(ov.uploads) ? ov.uploads.length : 0;
   const steps = {
     fmh: { done: !!req.company.has_key || req.company.data_source === 'demo', demo: req.company.data_source === 'demo', purchases_to: fresh.purchases.last, rows: fresh.purchases.rows },
     pos: { done: fresh.sales.rows > 0, uploads: posUploads, sales_to: fresh.sales.last, profiles: ov && ov.profiles ? ov.profiles : [] },
-    line: { done: own.connected && groups.some((g) => g.bot_id === own.bot.id && g.enabled), connector: own, groups: groups.map((g) => ({ ...g, enabled: !!g.enabled, mode: g.mode || 'all' })), codes: codes.filter((c) => !c.used_group_id && new Date(c.expires) > new Date()), bot: bot ? { id: bot.id, name: bot.display_name || bot.name, basic_id: bot.basic_id || '', friend_url: friendUrl } : null },
+    line: { done: own.connected && groups.some((g) => g.enabled), connector: own, groups: groups.map((g) => ({ ...g, enabled: !!g.enabled, mode: g.mode || 'all' })), bot: own.connected ? { id: own.bot.id, name: own.bot.display_name || own.bot.name, basic_id: own.bot.basic_id, friend_url: own.bot.friend_url } : null },
   };
   return {
     steps,
@@ -223,14 +221,6 @@ router.put('/aliases/:id', company, admin, send(async (req, res) => {
 }));
 
 // ---------- LINE ----------
-router.post('/line/code', company, admin, send(async (req, res) => {
-  const lb = require('../lib/lineBots');
-  const bots = (await lb.botsFor(req.companyId)).filter((b) => b && (b.kind === 'central' || b.active));
-  const bot = bots.find((b) => b.id === intParam((req.body || {}).bot_id)) || bots.find((b) => b.kind === 'special') || bots[0];
-  if (!bot) return res.status(409).json({ error: 'ยังไม่มีบอท LINE ที่พร้อมใช้ ติดต่อทีม KSS' });
-  const c = await require('../lib/lineGroups').createCode(req.companyId, bot.id, String((req.body || {}).label || '').slice(0, 80));
-  res.json({ code: c.code, expires: c.expires });
-}));
 router.put('/line/groups/:gid', company, admin, send(async (req, res) => {
   const { mode, outlet_id, enabled } = req.body || {};
   await v2line.setGroup(req.companyId, intParam(req.params.gid), { mode, outlet_id, enabled });
@@ -268,7 +258,7 @@ router.post('/line/ai/test', company, admin, send(async (req, res) => {
   res.json(await connector.testAi(req.companyId, { provider: b.provider, api_key: b.api_key, model: b.model }));
 }));
 router.post('/line/groups/:gid/test', company, admin, send(async (req, res) => {
-  const [[g]] = await pool.query(`SELECT * FROM line_groups WHERE id = ? AND company_id = ?`, [intParam(req.params.gid), req.companyId]);
+  const g = await v2line.ownGroup(req.companyId, intParam(req.params.gid));
   if (!g) return res.status(404).json({ error: 'ไม่พบกลุ่มนี้' });
   const lb = require('../lib/lineBots');
   const bot = await lb.get(g.bot_id);
