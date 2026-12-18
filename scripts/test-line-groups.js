@@ -214,6 +214,8 @@ const text = (s) => JSON.stringify(s.body.messages);
   check('a test message is counted', (await use(A, central)) === used0 + 8 && pushes('G1').length === 1 && /ทดสอบ/.test(to('G1')));
   const ov = await bots.overview();
   check('KSS overview: every bot with its use, every company with its cap and level', ov.bots.some((b) => b.kind === 'central') && ov.companies.find((c) => c.id === A).groups === 5 && Array.isArray(ov.warnings));
+  const ovG = ov.groups.filter((g) => g.company_id === A);
+  check('KSS overview lists every bound group with company, bot and whether it still sends', ovG.length === 5 && ovG.every((g) => g.company_name && g.bot_name && typeof g.sending === 'boolean' && typeof g.enabled === 'boolean'));
   const lv = bots.levelOf;
   check('levels: ok / warn at 80% / high at 95% / full at the limit', lv(79, 100) === 'ok' && lv(80, 100) === 'warn' && lv(95, 100) === 'high' && lv(100, 100) === 'full');
 
