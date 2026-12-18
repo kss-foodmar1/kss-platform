@@ -1870,6 +1870,14 @@ async function renderLineOverview(main) {
       <div class="line-add-row"><input id="lr-confirm" type="text" class="lr-confirm" autocomplete="off"><button type="button" class="btn small danger lr-go" disabled>ล้างข้อมูล LINE ทั้งหมด</button></div>
     </section>
     ${o.warnings.length ? `<div class="${o.warnings.some((w) => w.level === 'full') ? 'error-msg' : 'warn-msg'}" role="alert"><b>ต้องดูแล ${o.warnings.length} รายการ</b><ul>${o.warnings.map((w) => `<li>${w.type === 'bot' ? 'บอท' : 'บริษัท'} ${esc(w.name)} — ${LINE_LEVEL_TEXT[w.level]} (${nTh(w.used)} / ${nTh(w.limit)})</li>`).join('')}</ul></div>` : '<p class="helper-text">เดือน ' + esc(o.month) + ': ไม่มีบอทหรือบริษัทไหนใกล้เพดานโควตา</p>'}
+    <section class="admin-card line-groups-all"><h2>กลุ่ม LINE ที่ผูกอยู่ทุกบริษัท</h2>
+      ${o.groups.length ? `<div class="table-scroll"><table class="mini-table"><thead><tr><th>บริษัท</th><th>กลุ่ม</th><th>บอท</th><th>สถานะ</th><th>ส่งล่าสุด</th><th class="num">ใช้เดือนนี้</th><th></th></tr></thead><tbody>${o.groups.map((g) => `<tr data-cid="${g.company_id}" data-gid="${g.id}" data-on="${g.enabled ? 1 : 0}">
+        <td>${esc(g.company_name)}${g.company_status === 'demo' ? ' <span class="muted">(เดโม)</span>' : ''}</td><td>${esc(g.label || '(ไม่มีชื่อ)')}</td><td>${esc(g.bot_name)}</td>
+        <td>${g.sending ? '<span class="dot dot-good" aria-hidden="true"></span> ส่งอยู่ทุกวัน' : g.enabled ? '<span class="dot dot-off" aria-hidden="true"></span> กลุ่มเปิด แต่ปิดส่งอัตโนมัติทั้งบริษัท' : '<span class="dot dot-off" aria-hidden="true"></span> หยุดส่งแล้ว'}</td>
+        <td>${g.last_sent_at ? esc(fmtDateTime(g.last_sent_at)) : 'ยังไม่เคยส่ง'}</td><td class="num">${nTh(g.used)}</td>
+        <td><div class="btn-row"><button type="button" class="btn small ghost lga-toggle">${g.enabled ? 'หยุดส่ง' : 'เปิดส่ง'}</button> <button type="button" class="btn small danger lga-unbind">ยกเลิกการผูก</button></div></td></tr>`).join('')}</tbody></table></div>
+      <p class="helper-text">หยุดส่ง = ปิดการส่งเข้ากลุ่มนั้น (เปิดกลับได้) · ยกเลิกการผูก = ลบกลุ่มออกจากระบบ ต้องผูกใหม่ด้วยรหัส และบอทยังอยู่ในกลุ่ม LINE ต้องเชิญออกเอง</p>` : '<p class="helper-text">ไม่มีกลุ่มที่ผูกอยู่ — ไม่มีอะไรส่งอยู่</p>'}
+    </section>
     <section class="admin-card"><h2>บอท (โควตาตามแพ็กเกจ LINE OA ของแต่ละบอท)</h2>
       <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th>ที่มาของตัวเลข</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
         <td>${esc(b.name)}</td><td>${b.kind === 'central' ? 'ทุกบริษัท' : esc(b.company_name)}</td><td>${b.ready ? 'พร้อมส่ง' : b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}</td>
@@ -1907,6 +1915,21 @@ async function renderLineOverview(main) {
     const inp = f.querySelector('.cf-webhook');
     try { await navigator.clipboard.writeText(inp.value); copy.textContent = 'คัดลอกแล้ว'; } catch (e) { inp.select(); copy.textContent = 'กด Ctrl+C เพื่อคัดลอก'; }
     setTimeout(() => { copy.textContent = 'คัดลอก'; }, 2500);
+  });
+  box.querySelectorAll('.line-groups-all tbody tr').forEach((tr) => {
+    const cid = tr.dataset.cid, gid = tr.dataset.gid;
+    const tg = tr.querySelector('.lga-toggle'), ub = tr.querySelector('.lga-unbind');
+    tg.addEventListener('click', async () => {
+      tg.disabled = true;
+      try { await api(`/api/line/companies/${cid}/groups/${gid}`, { method: 'PUT', body: JSON.stringify({ enabled: tr.dataset.on !== '1' }) }); await renderLineOverview(main); }
+      catch (err) { tg.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
+    });
+    ub.addEventListener('click', async () => {
+      if (ub.dataset.sure !== '1') { ub.dataset.sure = '1'; ub.textContent = 'กดอีกครั้งเพื่อยกเลิกการผูก'; setTimeout(() => { ub.dataset.sure = ''; ub.textContent = 'ยกเลิกการผูก'; }, 5000); return; }
+      ub.disabled = true;
+      try { await api(`/api/line/companies/${cid}/groups/${gid}`, { method: 'DELETE' }); await renderLineOverview(main); main.querySelector('.line-msg').innerHTML = '<div class="ok-msg">ยกเลิกการผูกแล้ว — ระบบจะไม่ส่งเข้ากลุ่มนั้นอีก (บอทยังอยู่ในกลุ่ม LINE ให้เชิญออกเอง)</div>'; }
+      catch (err) { ub.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
+    });
   });
   box.querySelectorAll('.lo-open').forEach((b) => b.addEventListener('click', () => { adminState.selected = { type: 'company', id: Number(b.closest('tr').dataset.id), tab: 'line' }; renderAdminMain(); }));
 }
