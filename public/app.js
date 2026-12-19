@@ -124,6 +124,7 @@ function fmtAxis(v, format) {
 // so "19 Dec 17:15" is not shown for what was 00:15 on the 20th in Bangkok. ISO strings with Z/offset carry their own zone.
 const DB_TIME_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
 function dbTime(v) {
+  if (v instanceof Date || typeof v === 'number') return new Date(v);
   const s = String(v).trim();
   const m = DB_TIME_RE.exec(s);
   return new Date(m ? `${m[1]}T${m[2]}Z` : s.replace(' ', 'T'));
@@ -1712,7 +1713,7 @@ class DashboardView {
   // month). Saved mode only anchors the "within N days" rules to the day the data was pulled.
   applyAnchor() {
     const times = this.useSaved
-      ? Object.values(this.results).filter((r) => r && r.meta && r.meta.synced_at).map((r) => new Date(r.meta.synced_at).getTime())
+      ? Object.values(this.results).filter((r) => r && r.meta && r.meta.synced_at).map((r) => dbTime(r.meta.synced_at).getTime())
       : [];
     dataAnchor = times.length ? Math.max(...times) : null;
     if (this.rangePreset) this.range = RangePresets.compute(this.rangePreset, realTodayIso());
@@ -1871,7 +1872,7 @@ class DashboardView {
     const r = this.results[key];
     const at = r && !r.error && r.meta && r.meta.synced_at;
     if (!info || !info.date_field || !at || !this.range.end) return null;
-    const synced = bkkIso(new Date(at));
+    const synced = bkkIso(dbTime(at));
     const today = realTodayIso();
     const age = Math.round((Date.parse(today) - Date.parse(synced)) / 86400000);
     if (this.range.end <= synced || age <= STALE_DAYS) return null;
@@ -4749,7 +4750,7 @@ function renderDateGrid(body, rows, cfg, ctx) {
     const sheets = bySheet.size;
     if (sheets > 60 && Date.now() - printAsk > 15000) { printAsk = Date.now(); msg.textContent = `จะพิมพ์ ${sheets.toLocaleString('th-TH')} ใบ — กดปุ่มพิมพ์เดิมอีกครั้งภายใน 15 วินาทีเพื่อยืนยัน หรือกรองให้แคบลงก่อน`; return; }
     const thDate = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const fmtT = (t) => new Date(t).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' });
+    const fmtT = (t) => dbTime(t).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
     const printedAt = fmtT(Date.now());
     // "ข้อมูล ณ" is when the report was last pulled, not when the button was pressed
     const stamp = ctx && ctx.syncedAt ? fmtT(ctx.syncedAt) : `${printedAt} (ไม่ทราบเวลาที่โหลดข้อมูล)`;
@@ -4978,7 +4979,7 @@ function renderDateGrid(body, rows, cfg, ctx) {
     const filtered = used.length > 0;
     const short = used.flatMap((u) => u.vals).slice(0, 2).map((v) => String(v).replace(/[\\/:*?"<>|\s.,()[\]]+/g, '').slice(0, 14)).filter(Boolean).join('+');
     // the data's own time, always in Thai time whatever the computer's clock says
-    const at = ctx && ctx.syncedAt ? new Date(ctx.syncedAt) : null;
+    const at = ctx && ctx.syncedAt ? dbTime(ctx.syncedAt) : null;
     const okAt = at && !Number.isNaN(at.getTime());
     const bk = okAt ? Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(at).map((x) => [x.type, x.value])) : null;
     const ymd = (d) => d.replace(/-/g, '');

@@ -13,4 +13,27 @@ eq('offset ISO same instant', f('2026-12-20T00:15:00+07:00'), f('2026-12-19 17:1
 eq('fraction ok', f('2026-12-19 17:15:00.000'), f('2026-12-19 17:15:00'));
 eq('null', fmtDateTime(null), null);
 eq('ago: db string = now-5min', Math.round((Date.now()-dbTime(new Date(Date.now()-5*60000).toISOString().slice(0,19).replace('T',' ')).getTime())/60000), 5);
-process.exit(bad?1:0);
+
+
+// ---- dbTime accepts Date / number; v2 copy behaves the same ----
+{
+  eq('dbTime(number) is that instant', dbTime(1766200000000).getTime(), 1766200000000);
+  eq('dbTime(Date) is that instant', dbTime(new Date(1766200000000)).getTime(), 1766200000000);
+  const v2 = fs.readFileSync('public/v2/v2.js', 'utf8');
+  const i = v2.indexOf('const dbTime = '); const j = v2.indexOf('\n', i);
+  const v2db = eval('(() => {' + v2.slice(i, j) + '; return dbTime; })()');
+  eq('v2 dbTime same as app dbTime', v2db('2026-12-19 17:15:00').getTime(), dbTime('2026-12-19 17:15:00').getTime());
+  eq('v2 dbTime accepts number', v2db(1766200000000).getTime(), 1766200000000);
+}
+// ---- daysUntil counts Bangkok days, at 00:30 Bangkok too (= 17:30 UTC the day before) ----
+{
+  const { daysUntil } = require('../lib/health');
+  const at0030 = Date.parse('2026-12-19T17:30:00Z'); // 20 Dec 00:30 Bangkok
+  eq('ends today (plain date) at 00:30 Bangkok = 0 days', daysUntil('2026-12-20', at0030), 0);
+  eq('ends tomorrow at 00:30 Bangkok = 1 day', daysUntil('2026-12-21', at0030), 1);
+  eq('ends yesterday = -1', daysUntil('2026-12-19', at0030), -1);
+  eq('DB datetime in UTC is moved to Bangkok day', daysUntil('2026-12-19 17:15:00', at0030), 0);
+  eq('late evening Bangkok same day', daysUntil('2026-12-20', Date.parse('2026-12-20T16:30:00Z')), 0);
+  eq('null / junk', [daysUntil(null, at0030), daysUntil('junk', at0030)].join(), ',');
+}
+process.exit(bad ? 1 : 0);
