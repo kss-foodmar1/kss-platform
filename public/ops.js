@@ -29,9 +29,11 @@ const OPS_STATE = { bad: 'ต้องแก้', warn: 'ควรดู', ok: '
 const OPS_TAB_KSS = { data: 'data', alerts: 'line', plan: 'billing', support: 'overview' };
 
 const opsChip = (state) => `<span class="ops-chip ops-${state}">${esc(OPS_STATE[state] || state)}</span>`;
+// DB times ("2026-12-19 17:15:00") are UTC with no zone marked; ISO strings with Z carry their own.
+const opsDbTime = (v) => { const s = String(v).trim(); const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/.exec(s); return new Date(m ? `${m[1]}T${m[2]}Z` : s); };
 const opsAgo = (iso) => {
   if (!iso) return '';
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  const m = Math.round((Date.now() - opsDbTime(iso).getTime()) / 60000);
   if (m < 1) return 'เมื่อสักครู่';
   if (m < 60) return `${m} นาทีที่แล้ว`;
   if (m < 1440) return `${Math.round(m / 60)} ชั่วโมงที่แล้ว`;

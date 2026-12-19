@@ -120,13 +120,22 @@ function fmtAxis(v, format) {
   if (format === 'pct' || format === 'pct_signed') return v + '%';
   return compactFmt.format(v);
 }
+// Times from the database ("2026-12-19 17:15:00", MySQL NOW()) are UTC with no zone marked. Read them as UTC,
+// so "19 Dec 17:15" is not shown for what was 00:15 on the 20th in Bangkok. ISO strings with Z/offset carry their own zone.
+const DB_TIME_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+function dbTime(v) {
+  const s = String(v).trim();
+  const m = DB_TIME_RE.exec(s);
+  return new Date(m ? `${m[1]}T${m[2]}Z` : s.replace(' ', 'T'));
+}
 function fmtDateTime(iso) {
   if (!iso) return null;
-  return new Date(String(iso).replace(' ', 'T')).toLocaleString(I18N.locale(), {
+  return dbTime(iso).toLocaleString(I18N.locale(), {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: 'Asia/Bangkok',
   });
 }
 
