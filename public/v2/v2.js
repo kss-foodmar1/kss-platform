@@ -13,8 +13,8 @@
   const MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'];
   const thDay = (iso) => { if (!iso) return '–'; const d = new Date(String(iso).slice(0, 10) + 'T00:00:00'); return `${d.getDate()} ${MONTHS[d.getMonth()]}`; };
   // DB times ("2026-12-19 17:15:00") are UTC with no zone marked; ISO strings with Z carry their own.
-  const dbTime = (v) => { if (v instanceof Date || typeof v === 'number') return new Date(v); const s = String(v).trim(); const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/.exec(s); return new Date(m ? `${m[1]}T${m[2]}Z` : s); };
-  const ago = (ts) => { if (!ts) return ''; const m = Math.round((Date.now() - dbTime(ts).getTime()) / 60000); return m < 60 ? `${Math.max(m, 1)} นาทีที่แล้ว` : m < 1440 ? `${Math.round(m / 60)} ชม.ที่แล้ว` : `${Math.round(m / 1440)} วันที่แล้ว`; };
+  const dbTime = (v) => { if (v === null || v === undefined || v === '') return null; let d; if (v instanceof Date || typeof v === 'number') d = new Date(v); else { const s = String(v).trim(); const m = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/.exec(s); d = new Date(m ? `${m[1]}T${m[2]}Z` : s.replace(' ', 'T')); } return Number.isNaN(d.getTime()) ? null : d; };
+  const ago = (ts) => { const t = dbTime(ts); if (!t) return ''; const m = Math.round((Date.now() - t.getTime()) / 60000); return m < 1 ? 'เมื่อสักครู่' : m < 60 ? `${Math.max(m, 1)} นาทีที่แล้ว` : m < 1440 ? `${Math.round(m / 60)} ชม.ที่แล้ว` : `${Math.round(m / 1440)} วันที่แล้ว`; };
   const qs = (o) => { const p = new URLSearchParams(); Object.entries(o).forEach(([k, v]) => v != null && v !== '' && p.set(k, v)); const s = p.toString(); return s ? '?' + s : ''; };
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 

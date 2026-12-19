@@ -123,15 +123,22 @@ function fmtAxis(v, format) {
 // Times from the database ("2026-12-19 17:15:00", MySQL NOW()) are UTC with no zone marked. Read them as UTC,
 // so "19 Dec 17:15" is not shown for what was 00:15 on the 20th in Bangkok. ISO strings with Z/offset carry their own zone.
 const DB_TIME_RE = /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+// Returns a valid Date, or null for empty/unreadable values — callers must check.
 function dbTime(v) {
-  if (v instanceof Date || typeof v === 'number') return new Date(v);
-  const s = String(v).trim();
-  const m = DB_TIME_RE.exec(s);
-  return new Date(m ? `${m[1]}T${m[2]}Z` : s.replace(' ', 'T'));
+  if (v === null || v === undefined || v === '') return null;
+  let d;
+  if (v instanceof Date || typeof v === 'number') d = new Date(v);
+  else {
+    const s = String(v).trim();
+    const m = DB_TIME_RE.exec(s);
+    d = new Date(m ? `${m[1]}T${m[2]}Z` : s.replace(' ', 'T'));
+  }
+  return Number.isNaN(d.getTime()) ? null : d;
 }
 function fmtDateTime(iso) {
-  if (!iso) return null;
-  return dbTime(iso).toLocaleString(I18N.locale(), {
+  const d = dbTime(iso);
+  if (!d) return null;
+  return d.toLocaleString(I18N.locale(), {
     day: 'numeric',
     month: 'short',
     hour: '2-digit',
@@ -1713,7 +1720,7 @@ class DashboardView {
   // month). Saved mode only anchors the "within N days" rules to the day the data was pulled.
   applyAnchor() {
     const times = this.useSaved
-      ? Object.values(this.results).filter((r) => r && r.meta && r.meta.synced_at).map((r) => dbTime(r.meta.synced_at).getTime())
+      ? Object.values(this.results).filter((r) => r && r.meta && r.meta.synced_at).map((r) => { const d = dbTime(r.meta.synced_at); return d ? d.getTime() : NaN; }).filter(Number.isFinite)
       : [];
     dataAnchor = times.length ? Math.max(...times) : null;
     if (this.rangePreset) this.range = RangePresets.compute(this.rangePreset, realTodayIso());
@@ -1872,7 +1879,9 @@ class DashboardView {
     const r = this.results[key];
     const at = r && !r.error && r.meta && r.meta.synced_at;
     if (!info || !info.date_field || !at || !this.range.end) return null;
-    const synced = bkkIso(dbTime(at));
+    const syncedAt = dbTime(at);
+    if (!syncedAt) return null;
+    const synced = bkkIso(syncedAt);
     const today = realTodayIso();
     const age = Math.round((Date.parse(today) - Date.parse(synced)) / 86400000);
     if (this.range.end <= synced || age <= STALE_DAYS) return null;
@@ -1997,7 +2006,7 @@ class DashboardView {
       const remaining = q.rows_remaining ?? Math.max(0, limit - used);
       const pct = limit ? Math.min(100, (used / limit) * 100) : 0;
       const low = limit ? remaining / limit < 0.1 : false;
-      const resets = q.resets_at ? new Date(q.resets_at).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short' }) : null;
+      const resets = dbTime(q.resets_at) ? dbTime(q.resets_at).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short', timeZone: 'Asia/Bangkok' }) : null;
       bar.insertAdjacentHTML(
         'beforeend',
         `<div class="fmh-quota">
@@ -4750,7 +4759,7 @@ function renderDateGrid(body, rows, cfg, ctx) {
     const sheets = bySheet.size;
     if (sheets > 60 && Date.now() - printAsk > 15000) { printAsk = Date.now(); msg.textContent = `จะพิมพ์ ${sheets.toLocaleString('th-TH')} ใบ — กดปุ่มพิมพ์เดิมอีกครั้งภายใน 15 วินาทีเพื่อยืนยัน หรือกรองให้แคบลงก่อน`; return; }
     const thDate = (d) => new Date(`${d}T00:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-    const fmtT = (t) => dbTime(t).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+    const fmtT = (t) => { const d = dbTime(t); return d ? d.toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' }) : ''; };
     const printedAt = fmtT(Date.now());
     // "ข้อมูล ณ" is when the report was last pulled, not when the button was pressed
     const stamp = ctx && ctx.syncedAt ? fmtT(ctx.syncedAt) : `${printedAt} (ไม่ทราบเวลาที่โหลดข้อมูล)`;
@@ -5067,7 +5076,7 @@ function renderNotifPanel() {
               const title = en && n.title_en ? n.title_en : n.title;
               const body = en && n.body_en ? n.body_en : n.body;
               return `<article class="notif-item${n.unread ? ' unread' : ''}">
-                <div class="notif-meta">${n.unread ? '<span class="notif-new">ใหม่</span>' : ''}<span class="muted">${esc(new Date(n.published_at).toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short', year: 'numeric' }))}</span></div>
+                <div class="notif-meta">${n.unread ? '<span class="notif-new">ใหม่</span>' : ''}<span class="muted">${esc(((d) => (d ? d.toLocaleDateString(I18N.locale(), { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Bangkok' }) : ''))(dbTime(n.published_at)))}</span></div>
                 <h4 data-no-i18n>${esc(title)}</h4>
                 <p data-no-i18n>${esc(body)}</p>
                 ${

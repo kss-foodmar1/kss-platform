@@ -25,6 +25,28 @@ eq('ago: db string = now-5min', Math.round((Date.now()-dbTime(new Date(Date.now(
   eq('v2 dbTime same as app dbTime', v2db('2026-12-19 17:15:00').getTime(), dbTime('2026-12-19 17:15:00').getTime());
   eq('v2 dbTime accepts number', v2db(1766200000000).getTime(), 1766200000000);
 }
+// ---- empty / junk values never produce Invalid Date ----
+{
+  for (const v of [null, undefined, '', 'junk', '0000-00-00 00:00:00', NaN]) eq('dbTime(' + String(v) + ') is null', dbTime(v), null);
+  eq('fmtDateTime(junk) is null', fmtDateTime('junk'), null);
+  const v2 = fs.readFileSync('public/v2/v2.js', 'utf8');
+  const i = v2.indexOf('const dbTime = '); const j = v2.indexOf('\n', i);
+  const v2db = eval('(() => {' + v2.slice(i, j) + '; return dbTime; })()');
+  eq('v2 dbTime(null)', v2db(null), null); eq('v2 dbTime(junk)', v2db('junk'), null);
+}
+// ---- Bangkok day helpers: 00:30 Bangkok on 20 Dec = 17:30 UTC on the 19th ----
+{
+  const { bkkToday, bkkDaysAgo, bkkMonth } = require('../lib/bkkDate');
+  const t = Date.parse('2026-12-19T17:30:00Z');
+  eq('bkkToday at 00:30 Bangkok', bkkToday(t), '2026-12-20');
+  eq('bkkDaysAgo(14)', bkkDaysAgo(14, t), '2026-12-06');
+  eq('bkkMonth across month end', bkkMonth(Date.parse('2026-11-30T18:00:00Z')), '2026-12');
+  const realNow = Date.now; Date.now = () => t;
+  try {
+    const { _syncWindow } = require('../lib/fmhCache');
+    if (_syncWindow) eq('syncWindow end is Bangkok today', _syncWindow(30).end, '2026-12-20');
+  } finally { Date.now = realNow; }
+}
 // ---- daysUntil counts Bangkok days, at 00:30 Bangkok too (= 17:30 UTC the day before) ----
 {
   const { daysUntil } = require('../lib/health');

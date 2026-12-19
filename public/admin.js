@@ -517,7 +517,7 @@ function renderAdminMain() {
 
 // ---------- What's new: posts behind the bell in the header ----------
 const toLocalInput = (d) => {
-  const t = dbTime(d); // the DB time is UTC; the input shows (and saves) the browser's own clock
+  const t = dbTime(d) || new Date(); // the DB time is UTC; the input shows (and saves) the browser's own clock
   const p = (n) => String(n).padStart(2, '0');
   return `${t.getFullYear()}-${p(t.getMonth() + 1)}-${p(t.getDate())}T${p(t.getHours())}:${p(t.getMinutes())}`;
 };
@@ -582,7 +582,7 @@ async function renderNews(main, editId = null, flash = '') {
         items.length
           ? items
               .map((n) => {
-                const future = dbTime(n.published_at).getTime() > now;
+                const future = (dbTime(n.published_at) || 0) > now;
                 return `<article class="news-row" data-id="${n.id}">
                   <div><strong>${esc(n.title)}</strong> <span class="muted">· ${esc(fmtDateTime(n.published_at))}${future ? ' · ตั้งเวลาไว้' : ''} · ${n.audience === 'admins' ? 'เฉพาะ Admin' : 'ทุกคน'}${n.widgets.length ? ` · ${n.widgets.length} widget` : ''}</span></div>
                   <p class="muted">${esc(n.body)}</p>
