@@ -107,7 +107,7 @@ router.post('/companies/:id/bots', companyAccess, kssOnly, send(async (req, res)
 router.put('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (req, res) => { await line.bots.updateSpecial(req.companyId, intParam(req.params.bid), req.body || {}); res.json(await viewOf(req)); }));
 router.delete('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (req, res) => { await line.bots.removeSpecial(req.companyId, intParam(req.params.bid)); res.json(await viewOf(req)); }));
 
-// Mounted before the Omise webhook router, without auth: LINE signs the body.
+// Mounted without auth: LINE signs the body.
 const webhookRouter = express.Router();
 webhookRouter.post('/', wrap(async (req, res) => {
   const code = await line.handleCentralWebhook(req.rawBody, req.get('x-line-signature'), req.body);

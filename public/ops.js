@@ -31,7 +31,9 @@ const OPS_TAB_KSS = { data: 'data', alerts: 'line', plan: 'billing', support: 'o
 const opsChip = (state) => `<span class="ops-chip ops-${state}">${esc(OPS_STATE[state] || state)}</span>`;
 const opsAgo = (iso) => {
   if (!iso) return '';
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  const t = dbTime(iso);
+  if (!t) return '';
+  const m = Math.round((Date.now() - t.getTime()) / 60000);
   if (m < 1) return 'เมื่อสักครู่';
   if (m < 60) return `${m} นาทีที่แล้ว`;
   if (m < 1440) return `${Math.round(m / 60)} ชั่วโมงที่แล้ว`;

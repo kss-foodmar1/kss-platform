@@ -1,11 +1,11 @@
 // Self-serve end to end: signup → pending login → KSS approves → trial on demo
 // data → own FMH key switches to real data → trial ends → locked (plan page
-// only) → pay (fake Omise) → unlocked; paid grace; retention + purge; reject.
-//   PORT=4500 FAKE_CTL_PORT=4599 OMISE_PAYMENTS=on OMISE_SECRET_KEY=skey_test_x node -r ./scripts/fake-omise.js server.js
+// only) → KSS records the bank transfer → unlocked; paid grace; retention + purge; reject.
+//   PORT=4500 node server.js
 //   node scripts/test-self-serve.js
 const assert = require('assert');
 const mysql = require('mysql2/promise');
-const B = 'http://127.0.0.1:4500', CTL = 'http://127.0.0.1:4599';
+const B = 'http://127.0.0.1:4500';
 const jar = { kss: '', cust: '', anon: '' };
 const req = async (who, method, path, body) => {
   const r = await fetch(B + path, { method, headers: { 'Content-Type': 'application/json', cookie: jar[who] }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -77,15 +77,11 @@ const bkk = (d = 0) => new Date(Date.now() + 7 * 3600e3 + d * 86400e3).toISOStri
   await ok('customer cannot reach the KSS review screen', async () => {
     assert.strictEqual((await req('cust', 'GET', '/api/admin/self-serve')).status, 403);
   });
-  await ok('no price set → checkout refused with a clear message', async () => {
-    const r = await req('cust', 'POST', '/api/subscription/checkout', { period_months: 12 });
-    assert.strictEqual(r.status, 409); assert.ok(/ราคา/.test(r.body.error));
-  });
   await ok('KSS sets prices; the customer sees them', async () => {
     assert.strictEqual((await req('kss', 'PUT', '/api/admin/self-serve/prices', { monthly: 'abc', yearly: 15000 })).status, 400);
     assert.strictEqual((await req('kss', 'PUT', '/api/admin/self-serve/prices', { monthly: 1500, yearly: 15000 })).status, 200);
     const s = (await req('cust', 'GET', '/api/subscription')).body;
-    assert.deepStrictEqual(s.prices.map((p) => p.amount_baht), [1500, 15000]); assert.strictEqual(s.payments_enabled, true);
+    assert.deepStrictEqual(s.prices.map((p) => p.amount_baht), [1500, 15000]);
   });
   await ok('own FMH key switches the company from demo to real data', async () => {
     const r = await req('cust', 'POST', '/api/settings/fmh-key', { api_key: 'fmh_rpt_test_key_123456' });
@@ -106,23 +102,11 @@ const bkk = (d = 0) => new Date(Date.now() + 7 * 3600e3 + d * 86400e3).toISOStri
     assert.strictEqual((await req('cust', 'GET', '/api/dashboards')).status, 200);
     await q(`UPDATE companies SET subscription_ends_at = ? WHERE id = ?`, [bkk(-1), companyId]);
   });
-  let token;
-  await ok('checkout makes a yearly link at the set price; asking again reuses it', async () => {
-    const a = await req('cust', 'POST', '/api/subscription/checkout', { period_months: 12 });
-    assert.strictEqual(a.status, 200, JSON.stringify(a.body)); token = a.body.pay_path.split('/pay/')[1];
-    const b = await req('cust', 'POST', '/api/subscription/checkout', { period_months: 12 });
-    assert.strictEqual(b.body.pay_path, a.body.pay_path); assert.strictEqual(b.body.reused, true);
-    const [p] = await q(`SELECT amount_satang, period_months FROM payments WHERE token = ?`, [token]);
-    assert.deepStrictEqual([p.amount_satang, p.period_months], [1500000, 12]);
-    assert.strictEqual((await req('cust', 'POST', '/api/subscription/checkout', { period_months: 6 })).status, 400);
-  });
-  await ok('paying unlocks: active, a year from today, dashboards back', async () => {
-    const qr = await req('anon', 'POST', `/api/pay/${token}/qr`);
-    assert.ok(qr.body.qr_url, JSON.stringify(qr.body));
-    const [p] = await q(`SELECT charge_id FROM payments WHERE token = ?`, [token]);
-    await fetch(`${CTL}/pay?id=${p.charge_id}`, { method: 'POST' });
-    const r = await req('anon', 'GET', `/api/pay/${token}`);
-    assert.strictEqual(r.body.status, 'paid');
+  await ok('KSS records the bank transfer: unlocked, active, a year from today, dashboards back; no online checkout exists', async () => {
+    assert.strictEqual((await req('cust', 'POST', '/api/subscription/checkout', { period_months: 12 })).status, 404);
+    const pr = await req('kss', 'POST', `/api/admin/billing/companies/${companyId}/payments`, { description: 'KSS Dashboard รายปี', amount_baht: 15000, period_months: 12 });
+    assert.strictEqual(pr.status, 201, JSON.stringify(pr.body));
+    assert.strictEqual((await req('kss', 'POST', `/api/admin/billing/payments/${pr.body.payment.id}/mark-paid`, { note: 'โอน test' })).status, 200);
     const [c] = await q(`SELECT status, DATE_FORMAT(subscription_ends_at, '%Y-%m-%d') e FROM companies WHERE id = ?`, [companyId]);
     const y = new Date(Date.parse(bkk(0) + 'T00:00:00Z')); y.setUTCFullYear(y.getUTCFullYear() + 1);
     assert.deepStrictEqual([c.status, c.e], ['active', y.toISOString().slice(0, 10)]);

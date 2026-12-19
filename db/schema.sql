@@ -31,8 +31,8 @@ CREATE TABLE IF NOT EXISTS companies (
 
 -- Payment requests KSS issues to a company (annual subscription / renewal).
 -- The amount is typed by KSS staff per request — no price is built into code.
--- A request is paid by PromptPay QR through Omise (charge_id) or marked paid
--- by hand (bank transfer). Paying extends companies.subscription_ends_at.
+-- A request is marked paid by hand (bank transfer). Paying extends companies.subscription_ends_at.
+-- paid_via 'omise' only exists on old rows from the retired online payment.
 CREATE TABLE IF NOT EXISTS payments (
   id INT AUTO_INCREMENT PRIMARY KEY,
   company_id INT NOT NULL,
@@ -41,20 +41,14 @@ CREATE TABLE IF NOT EXISTS payments (
   amount_satang INT NOT NULL,
   period_months INT NOT NULL DEFAULT 12,
   status ENUM('pending','paid','cancelled') NOT NULL DEFAULT 'pending',
-  charge_id VARCHAR(64) NULL,
-  charge_expires_at DATETIME NULL,
-  qr_url TEXT NULL,
   paid_at DATETIME NULL,
   paid_via ENUM('omise','manual') NULL,
   manual_note VARCHAR(255) NULL,
   extended_from DATE NULL,
   extended_to DATE NULL,
   created_by INT NULL,
-  pay_method VARCHAR(10) NULL,
-  authorize_uri TEXT NULL,
   created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-  INDEX idx_payments_company (company_id),
-  INDEX idx_payments_charge (charge_id)
+  INDEX idx_payments_company (company_id)
 ) DEFAULT CHARSET=utf8mb4;
 
 -- kss_superadmin = KSS staff (company_id NULL, sees every company + Admin Console)
@@ -563,25 +557,6 @@ CREATE TABLE IF NOT EXISTS billing_prices (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 ) DEFAULT CHARSET=utf8mb4;
 
--- Card auto-renew for self-serve companies (lib/cardRenew.js). The card itself
--- lives at Omise (customer + card); only its brand / last 4 / expiry are kept
--- here for display. active = 1 once a first charge succeeded.
-CREATE TABLE IF NOT EXISTS card_subscriptions (
-  company_id INT NOT NULL PRIMARY KEY,
-  omise_customer_id VARCHAR(64) NOT NULL,
-  card_brand VARCHAR(30) NULL,
-  card_last4 VARCHAR(4) NULL,
-  card_expiry VARCHAR(7) NULL,
-  period_months INT NOT NULL DEFAULT 1,
-  discount_pct DECIMAL(5,2) NOT NULL DEFAULT 5,
-  active BOOLEAN NOT NULL DEFAULT FALSE,
-  failures INT NOT NULL DEFAULT 0,
-  last_error VARCHAR(255) NULL,
-  last_attempt_on DATE NULL,
-  created_by INT NULL,
-  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
-) DEFAULT CHARSET=utf8mb4;
 
 -- Questions asked of the dashboard AI chat (lib/aiChat.js), per company per
 -- day, for the daily limit. Only the count is kept, never the question.

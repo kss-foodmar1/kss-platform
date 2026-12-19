@@ -70,6 +70,15 @@ check('a group not limited to branches gets the ranking even when only one branc
 check('a branch group\'s PO row says why it counts (DO, Thai date) and how bad', /ครัวกลางออกใบส่งของแล้ว \(DO-1 29 พ\.ย\.\)/.test(br) && /PO-1 · ครัวกลาง/.test(br) && /ค้าง 1 วัน · วิกฤต/.test(br), br.slice(0, 600));
 check('branch group card lists its own POs', /PO-1/.test(br) && /PO-4/.test(br) && !/1\. สาขา/.test(br), br.slice(0, 300));
 
+// FMH's empty dates (1970-01-01) never become a 20,795-day-old document
+const fcClean = require('../lib/fmhCache').cleanDates([{ grn_date: '1970-01-01T00:00:00Z', do_date: '0000-00-00', order_date: '2026-11-20', note: '1970-01-01' }])[0];
+check('FMH empty dates are blanked when read/written; other fields untouched', fcClean.grn_date === null && fcClean.do_date === null && fcClean.order_date === '2026-11-20' && fcClean.note === '1970-01-01');
+const epochRows = [{ po_number: 'PO-E', order_status: 'RECEIVED', grn_number: 'GRN-E', grn_date: '1970-01-01', requested_delivery_date: '2026-11-01', order_date: '2026-10-28', supplier: 'Siam Canadian', branch: 'คลังสินค้า', po_total: 940000 }];
+const st = alerts.staleDocs(epochRows, { today, days: 7, doc: 'po_number', done: 'grn', kind: 'PO', afterStepOnly: true });
+check('received PO with a 1970 GRN date: aged from the due date and says so', st.length === 1 && st[0].age_days === 29 && /ไม่มีวันที่รับของ อิงวันนัดส่ง/.test(st[0].detail), JSON.stringify(st));
+const nr = alerts.notReceived(epochRows, { today, grace: 1 });
+check('a 1970 GRN date is not a receipt date (no 20,795-day ages anywhere)', ![...nr.branch, ...nr.supplier].some((f) => f.age_days > 3650), JSON.stringify(nr));
+
 // PO watcher keeps only "received, not closed"
 const poFind = require('../lib/alerts').WATCHERS.po;
 check('PO watcher name is about closing, not receiving', /ยังไม่ปิด/.test(poFind.name) && /รับของแล้ว/.test(poFind.name));

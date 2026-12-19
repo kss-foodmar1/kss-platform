@@ -1,11 +1,9 @@
-// End-to-end billing test against a running server loaded with scripts/fake-omise.js.
-//   node -r ./scripts/fake-omise.js server.js   (PORT=4500, FAKE_CTL_PORT=4599, BILLING_ENFORCE=1, BILLING_GRACE_DAYS=14)
+// End-to-end billing test (bank-transfer records + expiry) against a running server.
+//   PORT=4500 BILLING_ENFORCE=1 BILLING_GRACE_DAYS=14 node server.js
 //   node scripts/test-billing.js
-const crypto = require('crypto');
 const assert = require('assert');
 const mysql = require('mysql2/promise');
-const B = 'http://127.0.0.1:4500', CTL = 'http://127.0.0.1:4599';
-const SECRET = process.env.OMISE_WEBHOOK_SECRET;
+const B = 'http://127.0.0.1:4500';
 let cookie = '';
 const req = async (method, path, body, headers = {}) => {
   const r = await fetch(B + path, { method, headers: { 'Content-Type': 'application/json', cookie, ...headers }, body: body === undefined ? undefined : (typeof body === 'string' ? body : JSON.stringify(body)) });
@@ -13,8 +11,6 @@ const req = async (method, path, body, headers = {}) => {
   let j = null; try { j = await r.json(); } catch (e) {}
   return { status: r.status, body: j };
 };
-const sign = (raw, ts = String(Math.floor(Date.now() / 1000)), secret = SECRET) =>
-  ({ 'Omise-Signature': crypto.createHmac('sha256', Buffer.from(secret, 'base64')).update(`${ts}.${raw}`).digest('hex'), 'Omise-Signature-Timestamp': ts });
 let pass = 0;
 const ok = (name, fn) => Promise.resolve(fn()).then(() => { pass++; console.log('  ok  ' + name); }, (e) => { console.error('FAIL ' + name + '\n  ' + e.message); process.exitCode = 1; });
 
@@ -28,117 +24,29 @@ const ok = (name, fn) => Promise.resolve(fn()).then(() => { pass++; console.log(
   await ok('login as KSS admin', login);
   const co = (await req('POST', '/api/admin/companies', { name: 'Billing Test Co', status: 'trial' })).body.id;
   const pilot = (await req('POST', '/api/admin/companies', { name: 'Pilot (no end date)', status: 'active' })).body.id;
-  let pay, token, chargeId;
-
-  await ok('admin status reports test mode, no price anywhere', async () => {
+  let pay;
+  await ok('admin status: no online payment fields', async () => {
     const r = await req('GET', '/api/admin/billing/status');
-    assert.strictEqual(r.body.omise_mode, 'test'); assert.strictEqual(r.body.webhook_secret_set, true);
+    assert.strictEqual(r.status, 200); assert.strictEqual(r.body.online_payments, undefined); assert.strictEqual(r.body.omise_mode, undefined);
+    assert.strictEqual(r.body.enforce_expiry, true);
   });
-  await ok('create payment: validates amount/description/period', async () => {
-    for (const bad of [{ description: 'x', amount_baht: 0 }, { description: 'x', amount_baht: 5 }, { description: '', amount_baht: 1000 }, { description: 'x', amount_baht: 1000, period_months: 0 }]) {
+  await ok('create payment record: validates amount/description/period; no pay link', async () => {
+    for (const bad of [{ description: 'x', amount_baht: 0 }, { description: '', amount_baht: 1000 }, { description: 'x', amount_baht: 1000, period_months: 0 }]) {
       assert.strictEqual((await req('POST', `/api/admin/billing/companies/${co}/payments`, bad)).status, 400, JSON.stringify(bad));
     }
     const r = await req('POST', `/api/admin/billing/companies/${co}/payments`, { description: 'สมาชิกรายปี', amount_baht: '12,345.67', period_months: 12 });
-    assert.strictEqual(r.status, 201); pay = r.body.payment; token = pay.pay_url.split('/pay/')[1];
-    assert.strictEqual(pay.amount_satang, 1234567); assert.match(token, /^[a-f0-9]{48}$/);
+    assert.strictEqual(r.status, 201); pay = r.body.payment;
+    assert.strictEqual(pay.amount_satang, 1234567); assert.strictEqual(pay.pay_url, undefined);
   });
-  await ok('public page shows company + amount, no QR yet, no auth needed', async () => {
-    cookie = '';
-    const r = await req('GET', `/api/pay/${token}`);
-    assert.strictEqual(r.body.company_name, 'Billing Test Co'); assert.strictEqual(r.body.qr_url, null); assert.strictEqual(r.body.status, 'pending');
+  await ok('no public pay page or webhook routes exist', async () => {
     assert.strictEqual((await req('GET', '/api/pay/' + 'a'.repeat(48))).status, 404);
-    assert.strictEqual((await req('GET', '/api/pay/short')).status, 404);
+    assert.strictEqual((await req('POST', '/api/webhooks/omise', {})).status, 404);
+    assert.strictEqual((await req('POST', `/api/admin/billing/payments/${pay.id}/check`)).status, 404);
   });
-  await login();
-  await ok('QR creation uses exact satang amount + metadata; second call reuses same charge', async () => {
-    const a = await req('POST', `/api/pay/${token}/qr`);
-    assert.ok(a.body.qr_url, JSON.stringify(a.body));
-    const [row] = await q(`SELECT charge_id FROM payments WHERE token = ?`, [token]); chargeId = row.charge_id;
-    const b = await req('POST', `/api/pay/${token}/qr`);
-    const [row2] = await q(`SELECT charge_id FROM payments WHERE token = ?`, [token]);
-    assert.strictEqual(row2.charge_id, chargeId); assert.strictEqual(b.body.qr_url, a.body.qr_url);
-  });
-  await ok('webhook: bad / missing signature rejected; payment stays pending', async () => {
-    const raw = JSON.stringify({ object: 'event', key: 'charge.complete', data: { id: chargeId } });
-    assert.strictEqual((await req('POST', '/api/webhooks/omise', raw)).status, 401);
-    assert.strictEqual((await req('POST', '/api/webhooks/omise', raw, sign(raw, undefined, Buffer.from('wrong').toString('base64')))).status, 401);
-    assert.strictEqual((await q(`SELECT status FROM payments WHERE token = ?`, [token]))[0].status, 'pending');
-  });
-  await ok('webhook: validly signed event for an UNPAID charge does not settle (re-fetch decides)', async () => {
-    const raw = JSON.stringify({ object: 'event', key: 'charge.complete', data: { id: chargeId, status: 'successful', paid: true } });
-    const r = await req('POST', '/api/webhooks/omise', raw, sign(raw));
-    assert.strictEqual(r.status, 200);
-    assert.strictEqual((await q(`SELECT status FROM payments WHERE token = ?`, [token]))[0].status, 'pending');
-  });
-  await ok('unknown charge in a signed webhook is acknowledged and ignored', async () => {
-    const raw = JSON.stringify({ key: 'charge.complete', data: { id: 'chrg_other_system' } });
-    assert.strictEqual((await req('POST', '/api/webhooks/omise', raw, sign(raw))).status, 200);
-  });
-  await ok('customer pays -> signed webhook settles, trial company becomes active, +12 months', async () => {
-    await fetch(`${CTL}/pay?id=${chargeId}`);
-    const raw = JSON.stringify({ key: 'charge.complete', data: { id: chargeId } });
-    assert.strictEqual((await req('POST', '/api/webhooks/omise', raw, sign(raw))).status, 200);
-    const [p] = await q(`SELECT * FROM payments WHERE token = ?`, [token]);
-    assert.strictEqual(p.status, 'paid'); assert.strictEqual(p.paid_via, 'omise');
-    const [c] = await q(`SELECT status, DATE_FORMAT(subscription_ends_at,'%Y-%m-%d') AS e FROM companies WHERE id = ?`, [co]);
-    assert.strictEqual(c.status, 'active');
-    const today = new Date(); const exp = new Date(Date.UTC(today.getFullYear() + 1, today.getMonth(), today.getDate()));
-    assert.ok(Math.abs(new Date(c.e) - exp) <= 2 * 86400e3, `end date ${c.e}`);
-  });
-  await ok('replayed webhook + page poll + cron path do NOT extend twice', async () => {
-    const before = (await q(`SELECT subscription_ends_at e FROM companies WHERE id = ?`, [co]))[0].e;
-    const raw = JSON.stringify({ key: 'charge.complete', data: { id: chargeId } });
-    await req('POST', '/api/webhooks/omise', raw, sign(raw));
-    await req('GET', `/api/pay/${token}`);
-    await req('POST', `/api/admin/billing/payments/${pay.id}/check`);
-    const after = (await q(`SELECT subscription_ends_at e FROM companies WHERE id = ?`, [co]))[0].e;
-    assert.strictEqual(String(after), String(before));
-  });
-  await ok('paid page shows thanks + end date; no QR leaks after payment', async () => {
-    const r = await req('GET', `/api/pay/${token}`);
-    assert.strictEqual(r.body.status, 'paid'); assert.strictEqual(r.body.qr_url, null); assert.ok(r.body.extended_to);
-    assert.strictEqual((await req('POST', `/api/pay/${token}/qr`)).body.status, 'paid');
-  });
-  await ok('NO webhook at all: polling the pay page settles a paid QR (webhook is optional)', async () => {
-    const r = (await req('POST', `/api/admin/billing/companies/${co}/payments`, { description: 'ต่ออายุ', amount_baht: 500 })).body.payment;
-    const t = r.pay_url.split('/pay/')[1];
-    await req('POST', `/api/pay/${t}/qr`);
-    const cid = (await q(`SELECT charge_id FROM payments WHERE token = ?`, [t]))[0].charge_id;
-    const endBefore = (await q(`SELECT DATE_FORMAT(subscription_ends_at,'%Y-%m-%d') e FROM companies WHERE id = ?`, [co]))[0].e;
-    await fetch(`${CTL}/pay?id=${cid}`);
-    assert.strictEqual((await req('GET', `/api/pay/${t}`)).body.status, 'paid');
-    const endAfter = (await q(`SELECT DATE_FORMAT(subscription_ends_at,'%Y-%m-%d') e FROM companies WHERE id = ?`, [co]))[0].e;
-    assert.ok(endAfter > endBefore, 'early renewal stacks on remaining time');
-    assert.strictEqual(Number(endAfter.slice(0, 4)) - Number(endBefore.slice(0, 4)), 1);
-  });
-  await ok('expired/failed charge frees the slot and a fresh QR is issued', async () => {
-    const r = (await req('POST', `/api/admin/billing/companies/${co}/payments`, { description: 'retry', amount_baht: 100 })).body.payment;
-    const t = r.pay_url.split('/pay/')[1];
-    await req('POST', `/api/pay/${t}/qr`);
-    const c1 = (await q(`SELECT charge_id FROM payments WHERE token = ?`, [t]))[0].charge_id;
-    await fetch(`${CTL}/status?id=${c1}&s=expired`);
-    const v = await req('GET', `/api/pay/${t}`); assert.strictEqual(v.body.qr_url, null);
-    await req('POST', `/api/pay/${t}/qr`);
-    const c2 = (await q(`SELECT charge_id FROM payments WHERE token = ?`, [t]))[0].charge_id;
-    assert.ok(c2 && c2 !== c1);
-  });
-  await ok('wrong amount on a "successful" charge never settles', async () => {
-    const r = (await req('POST', `/api/admin/billing/companies/${co}/payments`, { description: 'tamper', amount_baht: 300 })).body.payment;
-    const t = r.pay_url.split('/pay/')[1];
-    await req('POST', `/api/pay/${t}/qr`);
-    const cid = (await q(`SELECT charge_id FROM payments WHERE token = ?`, [t]))[0].charge_id;
-    global.__t = cid;
-    // flip amount in the fake via control: mark paid, then the server compares amount with the row; simulate row drift instead
-    await q(`UPDATE payments SET amount_satang = amount_satang + 100 WHERE token = ?`, [t]);
-    await fetch(`${CTL}/pay?id=${cid}`);
-    assert.strictEqual((await req('GET', `/api/pay/${t}`)).body.status, 'pending');
-  });
-  await ok('cancel works only while pending; cancelled link refuses QR (410)', async () => {
-    const r = (await req('POST', `/api/admin/billing/companies/${co}/payments`, { description: 'cancel me', amount_baht: 100 })).body.payment;
-    const t = r.pay_url.split('/pay/')[1];
+  await ok('cancel works on a pending record, not twice', async () => {
+    const r = (await req('POST', `/api/admin/billing/companies/${co}/payments`, { description: 'x', amount_baht: 100 })).body.payment;
     assert.strictEqual((await req('POST', `/api/admin/billing/payments/${r.id}/cancel`)).status, 200);
     assert.strictEqual((await req('POST', `/api/admin/billing/payments/${r.id}/cancel`)).status, 409);
-    assert.strictEqual((await req('POST', `/api/pay/${t}/qr`)).status, 410);
   });
   await ok('manual mark-paid needs a note, extends once, then refuses a second time', async () => {
     const r = (await req('POST', `/api/admin/billing/companies/${pilot}/payments`, { description: 'โอนเอง', amount_baht: 1000, period_months: 6 })).body.payment;
