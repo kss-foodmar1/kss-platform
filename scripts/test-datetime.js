@@ -49,4 +49,19 @@ eq('ago: db string = now-5min', Math.round((Date.now()-dbTime(new Date(Date.now(
   eq('late evening Bangkok same day', daysUntil('2026-12-20', Date.parse('2026-12-20T16:30:00Z')), 0);
   eq('null / junk', [daysUntil(null, at0030), daysUntil('junk', at0030)].join(), ',');
 }
+// ---- API timestamps with a zone become Bangkok wall time (FMH order_date edge) ----
+{
+  const assert2 = require('assert');
+  const { toBkkWall, bkkRowDates } = require('../lib/bkkDate');
+  assert2.strictEqual(toBkkWall('2026-12-19T17:30:00Z'), '2026-12-20 00:30:00');
+  assert2.strictEqual(toBkkWall('2026-12-19T17:30:00.000+00:00'), '2026-12-20 00:30:00');
+  assert2.strictEqual(toBkkWall('2026-12-20T00:30:00+07:00'), '2026-12-20 00:30:00');
+  assert2.strictEqual(toBkkWall('2026-12-19'), '2026-12-19');
+  assert2.strictEqual(toBkkWall('2026-12-19 10:00:00'), '2026-12-19 10:00:00');
+  assert2.strictEqual(toBkkWall(null), null);
+  const r = bkkRowDates({ order_date: '2026-12-19T20:00:00Z', po_number: '2026-12-19T20:00:00Z', qty: 3 });
+  assert2.deepStrictEqual(r, { order_date: '2026-12-20 03:00:00', po_number: '2026-12-19T20:00:00Z', qty: 3 });
+  console.log('PASS zoned API timestamps -> Bangkok day');
+}
+
 process.exit(bad ? 1 : 0);
