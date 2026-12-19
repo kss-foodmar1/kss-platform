@@ -3,6 +3,7 @@
 //   node db/migrate.js && node scripts/test-fmh-quota.js
 const http = require('http');
 const assert = require('assert');
+const { bkkRowDates } = require('../lib/bkkDate');
 process.env.FMH_BASE_URL = 'http://127.0.0.1:4777/v1/public/reports';
 process.env.ENCRYPTION_KEY = process.env.ENCRYPTION_KEY || 'a'.repeat(64);
 
@@ -38,7 +39,7 @@ async function main() {
   const [r] = await pool.query(`INSERT INTO companies (name, status, fmh_api_key_enc) VALUES ('Quota Test', 'active', ?)`, [encrypt('fmh_rpt_test')]);
   const cid = r.insertId;
   const sorted = (rows) => rows.map((x) => JSON.stringify(x)).sort();
-  const truth = () => sorted(LINES.filter((l) => l.order_date.slice(0, 10) >= day(80)));
+  const truth = () => sorted(LINES.filter((l) => l.order_date.slice(0, 10) >= day(80)).map(bkkRowDates)); // the cache keeps Bangkok wall time
 
   await ok('first sync is a full 80-day pull', async () => {
     served = 0;

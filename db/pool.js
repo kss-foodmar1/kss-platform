@@ -15,4 +15,8 @@ const pool = mysql.createPool({
   dateStrings: true,
 });
 
+// Every session runs in UTC whatever the server default is: NOW() is stored as UTC and the
+// browser reads zone-less DB times as UTC (then shows Bangkok time).
+pool.pool.on('connection', (conn) => { conn.query("SET time_zone = '+00:00'"); });
+
 module.exports = pool;
