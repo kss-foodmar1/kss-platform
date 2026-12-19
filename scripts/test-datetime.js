@@ -15,24 +15,15 @@ eq('null', fmtDateTime(null), null);
 eq('ago: db string = now-5min', Math.round((Date.now()-dbTime(new Date(Date.now()-5*60000).toISOString().slice(0,19).replace('T',' ')).getTime())/60000), 5);
 
 
-// ---- dbTime accepts Date / number; v2 copy behaves the same ----
+// ---- dbTime accepts Date / number ----
 {
   eq('dbTime(number) is that instant', dbTime(1766200000000).getTime(), 1766200000000);
   eq('dbTime(Date) is that instant', dbTime(new Date(1766200000000)).getTime(), 1766200000000);
-  const v2 = fs.readFileSync('public/v2/v2.js', 'utf8');
-  const i = v2.indexOf('const dbTime = '); const j = v2.indexOf('\n', i);
-  const v2db = eval('(() => {' + v2.slice(i, j) + '; return dbTime; })()');
-  eq('v2 dbTime same as app dbTime', v2db('2026-12-19 17:15:00').getTime(), dbTime('2026-12-19 17:15:00').getTime());
-  eq('v2 dbTime accepts number', v2db(1766200000000).getTime(), 1766200000000);
 }
 // ---- empty / junk values never produce Invalid Date ----
 {
   for (const v of [null, undefined, '', 'junk', '0000-00-00 00:00:00', NaN]) eq('dbTime(' + String(v) + ') is null', dbTime(v), null);
   eq('fmtDateTime(junk) is null', fmtDateTime('junk'), null);
-  const v2 = fs.readFileSync('public/v2/v2.js', 'utf8');
-  const i = v2.indexOf('const dbTime = '); const j = v2.indexOf('\n', i);
-  const v2db = eval('(() => {' + v2.slice(i, j) + '; return dbTime; })()');
-  eq('v2 dbTime(null)', v2db(null), null); eq('v2 dbTime(junk)', v2db('junk'), null);
 }
 // ---- Bangkok day helpers: 00:30 Bangkok on 20 Dec = 17:30 UTC on the 19th ----
 {

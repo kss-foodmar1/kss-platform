@@ -78,8 +78,8 @@ app.use(compression());
 
 // Canonical host: once PUBLIC_BASE_URL is set and CANONICAL_REDIRECT=on, page
 // requests on any other host (e.g. the old *.up.railway.app address) are sent
-// to the canonical domain. Only GET/HEAD outside /api, so webhooks (LINE,
-// Omise) and API clients on the old address keep working.
+// to the canonical domain. Only GET/HEAD outside /api, so webhooks (LINE)
+// and API clients on the old address keep working.
 const CANON = process.env.PUBLIC_BASE_URL && process.env.CANONICAL_REDIRECT === 'on'
   ? (() => { try { return new URL(process.env.PUBLIC_BASE_URL); } catch (e) { return null; } })() : null;
 if (CANON) {
@@ -91,7 +91,7 @@ if (CANON) {
   });
 }
 
-// Keep the raw bytes of webhook bodies: Omise's signature is over them.
+// Keep the raw bytes of webhook bodies (LINE and Eats365 sign them).
 // 20mb: a POS upload is daily totals, but a few months of a large chain adds up.
 app.use(express.json({ limit: '20mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/webhooks/') || req.originalUrl.startsWith('/webhook/')) req.rawBody = buf; } }));
 app.use(cookieParser());
@@ -125,30 +125,12 @@ app.use('/api/marketing', require('./routes/marketing'));
 app.use('/api/fmh-files', require('./routes/fmhFiles'));
 app.use('/api/announcements', require('./routes/announcements'));
 app.use('/api/ai', require('./routes/ai'));
-app.use('/api/pay', billingRoutes.publicRouter);
 app.use('/api/signup', require('./routes/selfServe').publicRouter);
 app.use('/api/subscription', require('./routes/selfServe').subscriptionRouter);
 app.use('/api/webhooks/line', require('./routes/line').webhookRouter);
 app.use('/api/webhooks/eats365', require('./routes/eats365Webhook').router);
 app.use('/webhook', require('./routes/eats365Webhook').router); // Eats365 calls <host>/webhook/<event>
 app.use('/api/line', require('./routes/line').router);
-app.use('/api/v2', require('./routes/v2'));
-app.use('/api/webhooks', billingRoutes.webhookRouter);
-// Back from the bank's 3-D Secure page after a card charge (lib/cardRenew.js).
-app.get('/pay/card-return/:token', async (req, res) => {
-  let st = null;
-  try { st = await require('./lib/cardRenew').afterReturn(req.params.token); } catch (e) { console.error('Card return failed:', e.message); }
-  res.redirect(303, `/?card=${st === 'paid' ? 'paid' : st === 'failed' ? 'failed' : 'pending'}`);
-});
-app.get('/pay/:token', (req, res, next) => {
-  if (!require('./lib/omise').paymentsEnabled()) return next();
-  res.set('Cache-Control', 'no-store');
-  res.sendFile(path.join(__dirname, 'public', 'pay.html'));
-});
-
-// KSS Dashboard 2.0: its own page (public/v2), separate from the old app.
-app.get(['/v2', '/v2/*'], (req, res, next) => (req.path.match(/\.[a-z0-9]+$/i) ? next() : res.sendFile(path.join(__dirname, 'public', 'v2', 'index.html'))));
-
 app.get('/health', (req, res) => res.json({ ok: true }));
 
 // SPA fallback: any non-API route serves the app shell.
@@ -193,9 +175,7 @@ cron.schedule(
   { timezone: 'Asia/Bangkok' }
 );
 
-// Billing: every 10 minutes settle any QR that was paid but whose webhook never
-// arrived (Omise does not guarantee retries); daily 02:00 apply expiry rules.
-cron.schedule('*/10 * * * *', () => require('./lib/omise').paymentsEnabled() && billing.reconcilePending().catch((e) => console.error('Reconcile failed:', e.message)), { timezone: 'Asia/Bangkok' });
+// Billing: daily 02:00 apply expiry rules.
 cron.schedule(
   '0 2 * * *',
   async () => {
@@ -217,21 +197,8 @@ cron.schedule(
   { timezone: 'Asia/Bangkok' }
 );
 
-// KSS Dashboard 2.0: every hour in each company's work hours, read the data again and let
-// the LINE agent chase what is open (lib/v2/line.js decides who is due).
-cron.schedule('5 * * * *', () => require('./lib/v2/line').runHourly().catch((e) => console.error('v2 hourly failed:', e.message)), { timezone: 'Asia/Bangkok' });
-
 // Support reports: finished ones are deleted after a year (they can hold free text).
 cron.schedule('20 3 * * *', () => require('./routes/ops').purgeOld().catch((e) => console.error('Support purge failed:', e.message)), { timezone: 'Asia/Bangkok' });
-
-// Card auto-renew: 06:15 every day, charge plans ending tomorrow (or unpaid since).
-cron.schedule(
-  '15 6 * * *',
-  () => require('./lib/cardRenew').renewDue({ baseUrl: process.env.PUBLIC_BASE_URL ? process.env.PUBLIC_BASE_URL.replace(/\/$/, '') : '' })
-    .then((r) => r && (r.charged || r.failed || r.pending) && console.log('Card renew:', JSON.stringify(r)))
-    .catch((e) => console.error('Card renew failed:', e.message)),
-  { timezone: 'Asia/Bangkok' }
-);
 
 // On boot, fill in any company that has a key but is missing cached data for
 // a source it uses (fresh deploy, new widget, key just added) instead of
