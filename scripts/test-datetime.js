@@ -44,7 +44,7 @@ eq('ago: db string = now-5min', Math.round((Date.now()-dbTime(new Date(Date.now(
   const realNow = Date.now; Date.now = () => t;
   try {
     const { _syncWindow } = require('../lib/fmhCache');
-    if (_syncWindow) eq('syncWindow end is Bangkok today', _syncWindow(30).end, '2026-12-20');
+    if (_syncWindow) { const w = _syncWindow(30); eq('syncWindow end is Bangkok yesterday (complete days only)', w.end, '2026-12-19'); eq('syncWindow start', w.start, '2026-11-19'); }
   } finally { Date.now = realNow; }
 }
 // ---- daysUntil counts Bangkok days, at 00:30 Bangkok too (= 17:30 UTC the day before) ----
