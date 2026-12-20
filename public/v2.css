@@ -241,3 +241,7 @@ textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); bord
 .ok { color: var(--ok); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 a.btn { text-decoration: none; }
+.oa-box > div:first-child { flex: 1 1 320px; min-width: 0; }
+.hook { margin-top: 10px; display: grid; gap: 4px; font-size: 0.9em; }
+.hook-row { display: flex; gap: 8px; }
+.hook-row input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: 0.9em ui-monospace, monospace; }

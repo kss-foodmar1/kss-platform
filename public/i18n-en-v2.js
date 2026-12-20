@@ -268,6 +268,8 @@
     'โควตา FMH เดือนนี้': 'FMH quota this month',
     'ยอดขาย POS มีถึงวันที่': 'POS sales up to',
     'ผู้ดูแล KSS': 'KSS admin',
+    'Webhook URL (วางใน LINE Developers › Messaging API › Webhook settings แล้วเปิด Use webhook)': 'Webhook URL (paste in LINE Developers › Messaging API › Webhook settings, then turn on Use webhook)',
+    'คัดลอกแล้ว': 'Copied',
     '+ สร้างบริษัท': '+ New company',
     'สร้างบริษัท': 'Create company',
     'สร้างบริษัทใหม่': 'New company',

@@ -625,7 +625,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       <div class="sec-head"><div><h2>กลุ่ม LINE</h2><p class="muted">ข้อความจากแดชบอร์ดส่งเข้ากลุ่มเหล่านี้ทุกเช้า ผ่าน LINE OA ของบริษัท${bot && bot.display_name ? ` (${esc(bot.display_name)})` : ''}</p></div>
         <button type="button" class="btn primary" id="ln-add" ${ready ? '' : 'disabled'}>+ เพิ่มกลุ่ม</button></div>
       <div class="oa-box">${bot
-        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p></div>${ctx.isKss ? '<button type="button" class="btn danger small" id="oa-off">ถอน LINE</button>' : ''}`
+        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p>${ctx.isKss && bot.webhook_url ? `<div class="hook"><label for="oa-hook">Webhook URL (วางใน LINE Developers › Messaging API › Webhook settings แล้วเปิด Use webhook)</label><div class="hook-row"><input id="oa-hook" readonly value="${esc(bot.webhook_url)}"><button type="button" class="btn small" id="oa-copy">คัดลอก</button></div></div>` : ''}</div>${ctx.isKss ? '<button type="button" class="btn danger small" id="oa-off">ถอน LINE</button>' : ''}`
         : `<div><strong>LINE OA ของบริษัท</strong><p class="muted">ยังไม่ได้เชื่อม ${ctx.isKss ? 'ใส่คีย์จาก LINE Developers เพื่อเชื่อม' : 'ทีม KSS จะเชื่อมให้ก่อนเริ่มใช้ ระหว่างนี้ระบบจะไม่ส่งข้อความใดๆ'}</p></div>${ctx.isKss ? '<button type="button" class="btn primary small" id="oa-on">เชื่อม LINE OA</button>' : ''}`}</div>
       ${flash ? `<p class="banner info" role="status">${esc(flash)}</p>` : ''}
       <ul class="ln-list">${(v.groups || []).map((g) => `
@@ -644,6 +644,12 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
     $('#ln-add', body).addEventListener('click', () => addGroup(body, v, bot));
     const on = $('#oa-on', body); if (on) on.addEventListener('click', () => connectOa(body));
     const off = $('#oa-off', body); if (off) off.addEventListener('click', () => disconnectOa(body, v));
+    const cp = $('#oa-copy', body);
+    if (cp) cp.addEventListener('click', async () => {
+      const inp = $('#oa-hook', body);
+      try { await navigator.clipboard.writeText(inp.value); cp.textContent = 'คัดลอกแล้ว'; } catch (e) { inp.select(); cp.textContent = 'กด Ctrl/Cmd+C'; }
+      setTimeout(() => { cp.textContent = 'คัดลอก'; }, 2000);
+    });
     body.querySelectorAll('.ln-more').forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation();
       const m = b.nextElementSibling; const open = m.hidden;
@@ -716,7 +722,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
   function connectOa(body) {
     ctx.openModal('เชื่อม LINE OA ของบริษัท', `
       <form id="oa-form" class="picker" novalidate>
-        <ol class="steps"><li>ใน LINE Developers ของ OA ลูกค้า: เปิด Messaging API, เปิด "Allow bot to join group chats", ปิดข้อความตอบกลับอัตโนมัติ</li><li>คัดลอก Channel secret (แท็บ Basic settings) และ Channel access token แบบ long-lived (แท็บ Messaging API) มาวางด้านล่าง</li><li>กดเชื่อม ระบบตรวจคีย์และตั้ง webhook ให้เอง</li></ol>
+        <ol class="steps"><li>ใน LINE Developers ของ OA ลูกค้า: เปิด Messaging API, เปิด "Allow bot to join group chats", ปิดข้อความตอบกลับอัตโนมัติ</li><li>คัดลอก Channel secret (แท็บ Basic settings) และ Channel access token แบบ long-lived (แท็บ Messaging API) มาวางด้านล่าง</li><li>กดเชื่อม ระบบตรวจคีย์และตั้ง webhook ให้เอง ถ้าตั้งไม่ผ่าน จะมี Webhook URL ให้คัดลอกไปวางเองในกล่อง LINE OA ของบริษัท</li></ol>
         <label for="oa-secret">Channel secret</label><input id="oa-secret" autocomplete="off" spellcheck="false" required>
         <label for="oa-token">Channel access token (long-lived)</label><textarea id="oa-token" rows="3" autocomplete="off" spellcheck="false" required></textarea>
         <label for="oa-friend">ลิงก์เพิ่มเพื่อน (ไม่บังคับ)</label><input id="oa-friend" placeholder="https://lin.ee/..." autocomplete="off">
