@@ -20,13 +20,26 @@
 <div id="login" class="login" hidden>
   <form id="login-form" class="login-card" novalidate>
     <h1>KSS Dashboard <span>2.0</span></h1>
-    <p class="muted">เข้าสู่ระบบด้วยบัญชีเดียวกับแดชบอร์ดเดิม</p>
+    <p class="muted">เข้าสู่ระบบด้วยอีเมลและรหัสผ่านของคุณ</p>
     <label for="login-email">อีเมล</label>
     <input id="login-email" type="email" autocomplete="username" required>
     <label for="login-pass">รหัสผ่าน</label>
     <input id="login-pass" type="password" autocomplete="current-password" required>
     <p id="login-err" class="err" role="alert"></p>
     <button type="submit" class="btn primary">เข้าสู่ระบบ</button>
+  </form>
+</div>
+
+<div id="pwchange" class="login" hidden>
+  <form id="pw-form" class="login-card" novalidate>
+    <h1>ตั้งรหัสผ่านใหม่</h1>
+    <p class="muted">กรุณาตั้งรหัสผ่านใหม่ก่อนใช้งานครั้งแรก</p>
+    <label for="pw-new">รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)</label>
+    <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required>
+    <label for="pw-new2">พิมพ์รหัสผ่านใหม่อีกครั้ง</label>
+    <input id="pw-new2" type="password" autocomplete="new-password" minlength="8" required>
+    <p id="pw-err" class="err" role="alert"></p>
+    <button type="submit" class="btn primary">บันทึกรหัสผ่าน</button>
   </form>
 </div>
 
@@ -42,6 +55,7 @@
     <div class="who">
       <select id="company-pick" aria-label="เลือกบริษัท" hidden></select>
       <span id="who-name" class="muted"></span>
+      <button id="pw-btn" class="btn ghost small" type="button">เปลี่ยนรหัสผ่าน</button>
       <button id="lang-btn" class="btn ghost small" type="button" data-no-i18n></button>
       <button id="logout" class="btn ghost small" type="button">ออกจากระบบ</button>
     </div>

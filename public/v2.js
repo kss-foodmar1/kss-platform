@@ -763,6 +763,34 @@
   });
   $('#logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/v2'; });
   $('#modal-close').addEventListener('click', closeModal);
+  $('#pw-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const a1 = $('#pw-new').value, a2 = $('#pw-new2').value;
+    if (a1.length < 8) { $('#pw-err').textContent = 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว'; return; }
+    if (a1 !== a2) { $('#pw-err').textContent = 'รหัสผ่านสองช่องไม่ตรงกัน'; return; }
+    const r = await fetch('/api/auth/change-password', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ new_password: a1 }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { $('#pw-err').textContent = d.error || 'บันทึกไม่สำเร็จ'; return; }
+    $('#pwchange').hidden = true; boot();
+  });
+  // Change one's own password (current password required).
+  $('#pw-btn').addEventListener('click', () => {
+    openModal('เปลี่ยนรหัสผ่าน', `<form id="pc" class="picker" novalidate>
+      <label for="pc-cur">รหัสผ่านปัจจุบัน</label><input id="pc-cur" type="password" autocomplete="current-password" required>
+      <label for="pc-new">รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)</label><input id="pc-new" type="password" autocomplete="new-password" minlength="8" required>
+      <p class="err" id="pc-err" role="alert"></p><p class="ok" id="pc-ok" role="status"></p>
+      <div class="edit-bar"><button class="btn primary" type="submit">บันทึก</button></div></form>`);
+    $('#pc').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('#pc-err').textContent = '';
+      if ($('#pc-new').value.length < 8) { $('#pc-err').textContent = 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว'; return; }
+      const r = await fetch('/api/auth/change-password', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ current_password: $('#pc-cur').value, new_password: $('#pc-new').value }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) { $('#pc-err').textContent = d.error === 'Current password is incorrect' ? 'รหัสผ่านปัจจุบันไม่ถูกต้อง' : d.error || 'บันทึกไม่สำเร็จ'; return; }
+      $('#pc-ok').textContent = 'เปลี่ยนรหัสผ่านแล้ว';
+      setTimeout(closeModal, 1200);
+    });
+  });
   (function langButton() {
     const b = $('#lang-btn'); if (!b || !window.I18N) return;
     b.textContent = I18N.lang === 'en' ? 'ไทย' : 'EN';
@@ -793,6 +821,8 @@
     state.user = (await res.json()).user;
     // Interface language is per user, the same setting as the old dashboard.
     if (window.I18N && (state.user.language || 'th') !== I18N.lang) return I18N.adopt(state.user.language);
+    // A temporary password from KSS or a company admin must be replaced before anything else.
+    if (state.user.must_change_password) { $('#login').hidden = true; $('#app').hidden = true; $('#pwchange').hidden = false; $('#pw-new').focus(); return; }
     $('#login').hidden = true; $('#app').hidden = false;
     $('#who-name').textContent = `${state.user.display_name || state.user.email}${state.user.company_name ? ' · ' + state.user.company_name : ''}`;
     if (state.user.role === 'kss_superadmin') {

@@ -98,7 +98,8 @@ app.use(cookieParser());
 
 // The shell is served from memory with versioned asset URLs, so it never comes
 // from the static handler.
-app.get(['/', '/index.html'], (req, res) => sendShell(res));
+// Sukit 2026-12-20: customers no longer use the current app; every page opens Dashboard 2.0.
+app.get(['/', '/index.html'], (req, res) => res.redirect(302, '/v2'));
 
 app.use(
   express.static(path.join(__dirname, 'public'), {
@@ -149,7 +150,7 @@ app.get(['/v2', '/v2/*'], (req, res) => {
 // SPA fallback: any non-API route serves the app shell.
 app.get('*', (req, res, next) => {
   if (req.path.startsWith('/api/')) return next();
-  sendShell(res);
+  res.redirect(302, '/v2');
 });
 
 app.use((err, req, res, next) => {
