@@ -14,7 +14,7 @@ const { wrap, resolveCompanyId } = require('../lib/access');
 const { healthFor, issueScore, RANK } = require('../lib/health');
 
 // wish: data the customer wants to see that no widget shows yet. feedback: anything else they think.
-const KINDS = ['data', 'connect', 'howto', 'billing', 'other', 'wish', 'feedback'];
+const KINDS = ['data', 'connect', 'howto', 'billing', 'other', 'wish', 'feedback', 'bug', 'request'];
 const STATUSES = ['open', 'doing', 'done'];
 const DAILY_LIMIT = 8; // per user, so one stuck screen cannot flood the queue
 
@@ -193,8 +193,8 @@ adminRouter.get(
     if (status) { where.push('r.status = ?'); args.push(status); } else { where.push(`r.status <> 'done'`); }
     if (cid) { where.push('r.company_id = ?'); args.push(cid); }
     // ?kind=ideas: data wishes and feedback only (what customers want next), apart from problems
-    if (req.query.kind === 'ideas') where.push(`r.kind IN ('wish','feedback')`);
-    else if (req.query.kind === 'problems') where.push(`r.kind NOT IN ('wish','feedback')`);
+    if (req.query.kind === 'ideas') where.push(`r.kind IN ('wish','feedback','request')`);
+    else if (req.query.kind === 'problems') where.push(`r.kind NOT IN ('wish','feedback','request')`);
     const [rows] = await pool.query(
       `SELECT r.id, r.company_id, c.name AS company, r.kind, r.message, r.context_json, r.status, r.note, r.created_at, r.handled_at,
               u.display_name AS who, u.email AS who_email, h.display_name AS handler

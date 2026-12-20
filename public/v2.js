@@ -684,6 +684,63 @@
     $('#cf-no').addEventListener('click', () => { closeModal(); if (onNo) onNo(); });
     $('#cf-yes').addEventListener('click', async () => { closeModal(); await fn(); });
   }
+  // ---------- แจ้งทีมงาน: Bug / Request from customers (Sukit 2026-12-20) ----------
+  // Goes to the KSS inbox (ผู้ดูแล KSS › เรื่องที่ลูกค้าแจ้ง): bugs with the problems, requests with the ideas.
+  const SUP_TYPE = [
+    ['bug', 'แจ้งปัญหา (Bug)', 'ตัวเลขไม่ตรง หน้าจอผิดพลาด หรือใช้งานไม่ได้'],
+    ['request', 'ขอฟีเจอร์ (Request)', 'รายงาน กราฟ หรือการทำงานที่อยากให้มี'],
+    ['howto', 'สอบถามวิธีใช้', 'ไม่แน่ใจว่าต้องทำอย่างไร'],
+  ];
+  const SUP_KIND = { bug: 'แจ้งปัญหา (Bug)', request: 'ขอฟีเจอร์ (Request)', howto: 'สอบถามวิธีใช้', data: 'ตัวเลข/ข้อมูลไม่ตรง', connect: 'เชื่อมต่อข้อมูล', billing: 'แพ็กเกจ/ชำระเงิน', wish: 'อยากเห็นข้อมูลเพิ่ม', feedback: 'ความเห็น', other: 'เรื่องอื่น' };
+  const SUP_STATUS = { open: 'รอทีมงาน', doing: 'กำลังดูแล', done: 'เรียบร้อย' };
+  let lastPage = '';
+  const fmtTime = (v) => { if (!v) return ''; const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : String(v).replace(' ', 'T') + 'Z'); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(window.I18N ? I18N.locale() : 'th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+  async function refreshSupBadge() {
+    try { const d = await api('/api/support/mine'); const b = $('#sup-badge'); if (b) { b.textContent = d.unseen || ''; b.hidden = !d.unseen; } } catch { /* quiet */ }
+  }
+  async function pageSupport() {
+    setNav('support');
+    destroyCharts();
+    if (drawerOpen()) hideDrawer();
+    $('.filters').hidden = true;
+    const from = lastPage && !lastPage.startsWith('/v2/support') ? lastPage : '';
+    main().innerHTML = `
+      <div class="pagehead"><div><h1>แจ้งทีมงาน</h1><p class="muted">แจ้งปัญหาหรือขอฟีเจอร์ ทีม KSS เห็นทุกเรื่องและตอบกลับที่หน้านี้</p></div></div>
+      <div class="settings">
+        <form id="sup-form" class="card adm-card picker" novalidate>
+          <fieldset class="sup-types"><legend>เรื่องอะไร</legend>${SUP_TYPE.map(([k, l, h], i) => `<label class="radio"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}><span><strong>${esc(l)}</strong><span class="muted small">${esc(h)}</span></span></label>`).join('')}</fieldset>
+          <label for="sup-title">หัวข้อ</label><input id="sup-title" maxlength="100" required placeholder="เช่น ยอดซื้อสาขาสยามไม่ตรงกับ FMH">
+          <label for="sup-msg">รายละเอียด</label><textarea id="sup-msg" rows="5" maxlength="850" required placeholder="เกิดที่หน้าไหน ช่วงวันที่เท่าไร เห็นอะไร และควรเป็นอะไร"></textarea>
+          ${from ? `<p class="muted small">แนบหน้าที่เปิดอยู่ก่อนหน้านี้ไปด้วย: ${esc(from)}</p>` : ''}
+          <p class="err" id="sup-err" role="alert"></p><p class="ok" id="sup-ok" role="status"></p>
+          <div class="edit-bar"><button class="btn primary" type="submit" id="sup-go">ส่งเรื่อง</button></div>
+        </form>
+        <section><h2>เรื่องที่แจ้งไว้</h2><div id="sup-list"><p class="muted">กำลังโหลด…</p></div></section>
+      </div>`;
+    const list = async () => {
+      const d = await api('/api/support/mine');
+      $('#sup-list').innerHTML = d.list.length ? `<ul class="sup-mine">${d.list.map((r) => `<li class="ln-row${r.reply_unseen ? ' unseen' : ''}"><div class="ln-main">
+        <strong>${esc(r.message.split('\n')[0].replace(/^หัวข้อ: /, ''))}</strong>
+        <span class="muted small">${esc(SUP_KIND[r.kind] || r.kind)} · ${esc(SUP_STATUS[r.status] || r.status)} · ${esc(fmtTime(r.created_at))}${r.who ? ' · ' + esc(r.who) : ''}</span>
+        ${r.note ? `<p class="sup-reply"><strong>ทีม KSS:</strong> ${esc(r.note)}</p>` : ''}</div></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มีเรื่องที่แจ้ง</p>';
+      if (d.unseen) { await api('/api/support/seen', { method: 'POST', body: {} }).catch(() => {}); refreshSupBadge(); }
+    };
+    $('#sup-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const f = e.target; $('#sup-err').textContent = ''; $('#sup-ok').textContent = '';
+      const title = $('#sup-title').value.trim(), msg = $('#sup-msg').value.trim();
+      if (title.length < 3) { $('#sup-err').textContent = 'ใส่หัวข้อสั้นๆ'; $('#sup-title').focus(); return; }
+      if (msg.length < 5) { $('#sup-err').textContent = 'เล่ารายละเอียดอีกนิด'; $('#sup-msg').focus(); return; }
+      const go = $('#sup-go'); go.disabled = true;
+      try {
+        await api('/api/support', { method: 'POST', body: { kind: f.kind.value, message: `หัวข้อ: ${title}\n${msg}`, context: { page: from || location.pathname, date_range: state.filters ? `${state.filters.range || ''} ${state.filters.start || ''} ${state.filters.end || ''}`.trim() : '' } } });
+        f.reset(); $('#sup-ok').textContent = 'ส่งเรื่องแล้ว ทีม KSS จะตอบกลับที่หน้านี้';
+        await list();
+      } catch (err) { $('#sup-err').textContent = err.message; }
+      go.disabled = false;
+    });
+    await list();
+  }
   // ---------- KSS admin (public/v2-admin.js) ----------
   async function pageAdmin(path) {
     setNav('admin');
@@ -723,6 +780,7 @@
   // ---------- router ----------
   async function route() {
     const p = location.pathname.replace(/\/+$/, '');
+    if (!location.pathname.startsWith('/v2/support')) lastPage = location.pathname;
     lastUrl = location.pathname + location.search;
     guard = null;
     if (!$('#modal').hidden) { dropOverlay('modal'); hideModal(); }
@@ -734,6 +792,7 @@
       else if ((m = p.match(/^\/v2\/dashboards\/(\d+)$/))) await pageDashboards(m[1]);
       else if ((m = p.match(/^\/v2\/settings(?:\/([\w-]+))?(?:\/(\d+))?$/))) await pageSettings(m[1], m[2]);
       else if ((m = p.match(/^\/v2\/admin(?:\/(.*))?$/))) await pageAdmin((m[1] || '').split('/').filter(Boolean));
+      else if (p === '/v2/support') await pageSupport();
       else await pageDashboards(null);
     } catch (e) {
       errorBox(main(), e, route);
@@ -841,6 +900,8 @@
       } catch { /* no picker */ }
     } else {
       state.companyId = state.user.company_id;
+      $('#nav-support').hidden = false;
+      refreshSupBadge();
     }
     state.catalog = (await api('/api/v2/catalog')).categories;
     syncFilterUi();

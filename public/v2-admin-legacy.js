@@ -57,6 +57,8 @@ function fmtDateTime(iso) {
 
 
 const OPS_KIND = {
+  bug: 'แจ้งปัญหา (Bug)',
+  request: 'ขอฟีเจอร์ (Request)',
   data: 'ตัวเลข/ข้อมูลไม่ตรง',
   connect: 'เชื่อมต่อข้อมูล',
   howto: 'วิธีใช้งาน',

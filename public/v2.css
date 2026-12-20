@@ -417,3 +417,10 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .legacy .online-pay { margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--line-strong); border-radius: 8px; }
 .legacy .lr-confirm { min-width: 0; flex: 1 1 200px; }
 .legacy h2 { font-size: 1.05rem; margin: 0 0 10px; }
+.badge { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 999px; background: var(--accent); color: var(--accent-ink); font-size: 0.75em; text-align: center; }
+.sup-types { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 8px; margin-bottom: 8px; }
+.sup-types .radio { display: flex; gap: 8px; align-items: flex-start; min-height: 44px; }
+.sup-types .radio span { display: grid; }
+.sup-mine { list-style: none; padding: 0; display: grid; gap: 8px; }
+.sup-mine .unseen { border-color: var(--accent); }
+.sup-reply { margin: 6px 0 0; padding: 8px 10px; background: var(--ok-soft); border-radius: 6px; }
