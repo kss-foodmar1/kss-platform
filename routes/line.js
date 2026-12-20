@@ -107,6 +107,37 @@ router.post('/companies/:id/bots', companyAccess, kssOnly, send(async (req, res)
 router.put('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (req, res) => { await line.bots.updateSpecial(req.companyId, intParam(req.params.bid), req.body || {}); res.json(await viewOf(req)); }));
 router.delete('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (req, res) => { await line.bots.removeSpecial(req.companyId, intParam(req.params.bid)); res.json(await viewOf(req)); }));
 
+// Notion 24 (Sukit): KSS connects and disconnects each company's own LINE OA from the v2 settings page.
+//   POST   /api/line/companies/:id/oa   { channel_secret, access_token, add_friend_url? } connect + set the webhook
+//   DELETE /api/line/companies/:id/oa   { confirm: 'ถอน LINE' } stop everything, forget keys, groups and codes
+router.post('/companies/:id/oa', companyAccess, kssOnly, send(async (req, res) => {
+  const b = req.body || {};
+  const [own] = await require('../db/pool').query(`SELECT id FROM line_bots WHERE kind = 'special' AND company_id = ?`, [req.companyId]);
+  if (own.length) return res.status(409).json({ error: 'บริษัทนี้เชื่อม LINE OA อยู่แล้ว ถอนก่อนถ้าจะเปลี่ยน OA' });
+  const bot = await line.bots.addSpecial(req.companyId, { name: b.name || 'LINE OA', channel_secret: b.channel_secret, access_token: b.access_token, add_friend_url: b.add_friend_url, monthly_quota: b.monthly_quota });
+  if (!bot.basic_id) {
+    await line.bots.removeSpecial(req.companyId, bot.id);
+    return res.status(400).json({ error: 'LINE ไม่รับ Channel access token นี้ ตรวจว่าคัดลอกครบ และเป็นของ OA ที่เปิด Messaging API แล้ว' });
+  }
+  if (!b.name && bot.display_name) await line.bots.updateSpecial(req.companyId, bot.id, { name: bot.display_name });
+  const hook = await require('../lib/lineApi').setWebhook(line.bots.keysOf(bot).token, `${baseUrl(req)}/api/webhooks/line/${bot.webhook_key}`);
+  console.log(JSON.stringify({ evt: 'line_oa_connected', company: req.companyId, bot: bot.id, by: req.user.id, webhook: hook.set, tested: hook.tested }));
+  res.json({ ...(await viewOf(req)), webhook: hook });
+}));
+router.delete('/companies/:id/oa', companyAccess, kssOnly, send(async (req, res) => {
+  if ((req.body || {}).confirm !== 'ถอน LINE') return res.status(400).json({ error: 'ยืนยันด้วยคำว่า ถอน LINE' });
+  const pool = require('../db/pool');
+  const [own] = await pool.query(`SELECT id FROM line_bots WHERE kind = 'special' AND company_id = ?`, [req.companyId]);
+  for (const o of own) {
+    const [gs] = await pool.query(`SELECT id FROM line_groups WHERE bot_id = ?`, [o.id]);
+    for (const g of gs) await line.groups.removeGroup(req.companyId, g.id);
+    await pool.query(`DELETE FROM line_bind_codes WHERE bot_id = ?`, [o.id]);
+    await line.bots.removeSpecial(req.companyId, o.id);
+  }
+  console.log(JSON.stringify({ evt: 'line_oa_disconnected', company: req.companyId, bots: own.map((o) => o.id), by: req.user.id }));
+  res.json(await viewOf(req));
+}));
+
 // Mounted without auth: LINE signs the body.
 const webhookRouter = express.Router();
 webhookRouter.post('/', wrap(async (req, res) => {

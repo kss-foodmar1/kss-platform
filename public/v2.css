@@ -214,3 +214,8 @@ body.with-drawer main, body.with-drawer .filters { margin-right: 400px; }
   .top, .filters, main { padding-left: 16px; padding-right: 16px; }
   .fnote { margin-left: 0; }
 }
+
+.oa-box { display: flex; gap: 16px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); margin-bottom: 16px; }
+.oa-box p { margin: 4px 0 0; }
+.steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
+textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); resize: vertical; }

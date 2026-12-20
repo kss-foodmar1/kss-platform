@@ -436,12 +436,15 @@
       if (g) return cardsPage(body, v, g);
       flash = 'ไม่พบกลุ่มนี้แล้ว';
     }
-    const bot = (v.bots || []).find((b) => b.kind !== 'central') || (v.bots || [])[0];
+    // Each company uses its own OA only (Notion 24): the KSS central bot is never offered here.
+    const bot = (v.bots || []).find((b) => b.kind !== 'central') || null;
     const ready = !!(bot && bot.ready);
     body.innerHTML = `
       <div class="sec-head"><div><h2>กลุ่ม LINE</h2><p class="muted">ข้อความจากแดชบอร์ดส่งเข้ากลุ่มเหล่านี้ทุกเช้า ผ่าน LINE OA ของบริษัท${bot && bot.display_name ? ` (${esc(bot.display_name)})` : ''}</p></div>
         <button type="button" class="btn primary" id="ln-add" ${ready ? '' : 'disabled'}>+ เพิ่มกลุ่ม</button></div>
-      ${ready ? '' : '<p class="banner">ยังไม่ได้เชื่อม LINE OA ของบริษัท ทีม KSS จะเชื่อมให้ก่อนเริ่มใช้ ระหว่างนี้ระบบจะไม่ส่งข้อความใดๆ</p>'}
+      <div class="oa-box">${bot
+        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p></div>${ctx.isKss ? '<button type="button" class="btn danger small" id="oa-off">ถอน LINE</button>' : ''}`
+        : `<div><strong>LINE OA ของบริษัท</strong><p class="muted">ยังไม่ได้เชื่อม ${ctx.isKss ? 'ใส่คีย์จาก LINE Developers เพื่อเชื่อม' : 'ทีม KSS จะเชื่อมให้ก่อนเริ่มใช้ ระหว่างนี้ระบบจะไม่ส่งข้อความใดๆ'}</p></div>${ctx.isKss ? '<button type="button" class="btn primary small" id="oa-on">เชื่อม LINE OA</button>' : ''}`}</div>
       ${flash ? `<p class="banner info" role="status">${esc(flash)}</p>` : ''}
       <ul class="ln-list">${(v.groups || []).map((g) => `
         <li class="ln-row" data-g="${g.id}">
@@ -457,6 +460,8 @@
             </div></div>
         </li>`).join('') || '<li class="empty">ยังไม่มีกลุ่ม กด "+ เพิ่มกลุ่ม" เพื่อเริ่ม</li>'}</ul>`;
     $('#ln-add', body).addEventListener('click', () => addGroup(body, v, bot));
+    const on = $('#oa-on', body); if (on) on.addEventListener('click', () => connectOa(body));
+    const off = $('#oa-off', body); if (off) off.addEventListener('click', () => disconnectOa(body, v));
     body.querySelectorAll('.ln-more').forEach((b) => b.addEventListener('click', (e) => {
       e.stopPropagation();
       const m = b.nextElementSibling; const open = m.hidden;
@@ -522,6 +527,51 @@
         else if (st.status === 'expired' || st.status === 'gone') msg.textContent = 'รหัสหมดอายุ ปิดหน้าต่างแล้วกด + เพิ่มกลุ่ม อีกครั้ง';
         else msg.textContent = 'ยังไม่เชื่อม ตรวจว่าบอทอยู่ในกลุ่ม และพิมพ์ข้อความตรงทุกตัว แล้วกดเช็กอีกครั้ง';
       } catch (e) { msg.textContent = 'เช็กไม่สำเร็จ ลองใหม่'; }
+    });
+  }
+
+  // KSS connects / disconnects the company's own OA (Notion 24). Keys go to the server once and are never shown again.
+  function connectOa(body) {
+    ctx.openModal('เชื่อม LINE OA ของบริษัท', `
+      <form id="oa-form" class="picker" novalidate>
+        <ol class="steps"><li>ใน LINE Developers ของ OA ลูกค้า: เปิด Messaging API, เปิด "Allow bot to join group chats", ปิดข้อความตอบกลับอัตโนมัติ</li><li>คัดลอก Channel secret (แท็บ Basic settings) และ Channel access token แบบ long-lived (แท็บ Messaging API) มาวางด้านล่าง</li><li>กดเชื่อม ระบบตรวจคีย์และตั้ง webhook ให้เอง</li></ol>
+        <label for="oa-secret">Channel secret</label><input id="oa-secret" autocomplete="off" spellcheck="false" required>
+        <label for="oa-token">Channel access token (long-lived)</label><textarea id="oa-token" rows="3" autocomplete="off" spellcheck="false" required></textarea>
+        <label for="oa-friend">ลิงก์เพิ่มเพื่อน (ไม่บังคับ)</label><input id="oa-friend" placeholder="https://lin.ee/..." autocomplete="off">
+        <p class="err" id="oa-err" role="alert"></p>
+        <div class="edit-bar"><button class="btn primary" type="submit" id="oa-go">เชื่อม</button></div>
+      </form>`);
+    $('#oa-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const secret = $('#oa-secret').value.trim(); const token = $('#oa-token').value.trim();
+      if (!secret || !token) { $('#oa-err').textContent = 'ใส่ทั้ง Channel secret และ Channel access token'; return; }
+      const go = $('#oa-go'); go.disabled = true; go.textContent = 'กำลังตรวจกับ LINE…';
+      try {
+        const r = await api(`/api/line/companies/${ctx.companyId}/oa`, { method: 'POST', body: J({ channel_secret: secret, access_token: token, add_friend_url: $('#oa-friend').value.trim() || undefined }) });
+        ctx.closeModal();
+        const w = r.webhook || {};
+        renderLine(body, w.set && w.tested ? 'เชื่อม LINE OA แล้ว และ LINE เรียก webhook ได้ เพิ่มกลุ่มได้เลย' : `เชื่อม LINE OA แล้ว แต่ ${w.detail || 'ตั้ง webhook ไม่สำเร็จ'} ให้ตรวจใน LINE Developers ว่า Use webhook เปิดอยู่`);
+      } catch (err) { $('#oa-err').textContent = err.message; go.disabled = false; go.textContent = 'เชื่อม'; }
+    });
+  }
+  function disconnectOa(body, v) {
+    const n = (v.groups || []).length;
+    ctx.openModal('ถอน LINE OA', `
+      <form id="off-form" class="picker" novalidate>
+        <p>ถอนแล้วระบบหยุดส่งทันที ลบคีย์ของ OA ที่เก็บไว้ เอากลุ่มที่ผูกออก${n ? ` (${n} กลุ่ม)` : ''} และยกเลิกรหัสที่ยังไม่ใช้ ถ้าจะใช้อีกต้องเชื่อมและเพิ่มกลุ่มใหม่ทั้งหมด</p>
+        <p>หลังถอน ให้ปิด webhook ใน LINE Developers ของ OA นั้นด้วย</p>
+        <label for="off-type">พิมพ์ <strong>ถอน LINE</strong> เพื่อยืนยัน</label><input id="off-type" autocomplete="off">
+        <p class="err" id="off-err" role="alert"></p>
+        <div class="edit-bar"><button class="btn danger" type="submit">ถอน LINE</button></div>
+      </form>`);
+    $('#off-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if ($('#off-type').value.trim() !== 'ถอน LINE') { $('#off-err').textContent = 'พิมพ์ ถอน LINE ให้ตรง'; return; }
+      try {
+        await api(`/api/line/companies/${ctx.companyId}/oa`, { method: 'DELETE', body: J({ confirm: 'ถอน LINE' }) });
+        ctx.closeModal();
+        renderLine(body, 'ถอน LINE OA แล้ว ระบบหยุดส่งทุกอย่าง');
+      } catch (err) { $('#off-err').textContent = err.message; }
     });
   }
 
