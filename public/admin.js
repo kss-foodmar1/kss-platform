@@ -1664,7 +1664,6 @@ async function renderLinePanel(container, companyId, flash = '') {
 
     <form class="line-form line-company-form">
       <h3 class="pos-h3">ตั้งค่าทั้งบริษัท</h3>
-      ${isKss ? `<label class="line-cap">เพดานข้อความต่อเดือนบน OA กลาง <input type="number" min="1" class="line-cap-input" value="${esc(((v.quota.bots.find((b) => b.kind === 'central') || {}).limit) || '')}"> ข้อความ <span class="muted">(เฉพาะ KSS ปรับได้ — ถึงเพดานแล้วหยุดส่งทั้งหมด)</span></label>` : ''}
       <label class="check-row"><input type="checkbox" class="line-enabled" ${v.enabled ? 'checked' : ''}> ส่งสรุปอัตโนมัติทุกวัน 08:30 ไปทุกกลุ่มที่เปิดไว้ (เรื่องใหม่หรือแย่ลง + ตัวเลขรายวันที่เลือกด้านล่าง)</label>
       <fieldset class="line-watchers">
         <legend>ตัวเตือนที่ส่งเข้า LINE</legend>
@@ -1819,27 +1818,6 @@ async function renderLinePanel(container, companyId, flash = '') {
   });
 }
 
-// The central OA's settings: keys write-only (only "ends in ...." comes back), plan quota, webhook to give LINE.
-function centralFormHtml(c) {
-  if (!c) return '';
-  const src = (s) => (s === 'env' ? ' <span class="muted">(ตอนนี้ใช้ค่าจาก Railway Variables — ใส่ที่นี่แล้วจะใช้ค่านี้แทน)</span>' : '');
-  return `<section class="admin-card"><h2>ตั้งค่า OA กลางของ KSS</h2>
-    <p class="helper-text">OA เดียวที่ทุกบริษัทใช้ร่วมกัน สร้างใน LINE Developers (Provider ของ KSS → Messaging API) แล้วนำคีย์มาใส่ที่นี่ คีย์ถูกเข้ารหัสเก็บไว้และแสดงกลับเฉพาะ 4 ตัวท้าย</p>
-    <form class="bot-edit-form central-form">
-      <label class="field-label" for="cf-name">ชื่อที่แสดงใน Admin</label><input id="cf-name" type="text" class="cf-name" maxlength="80" value="${esc(c.name)}">
-      <label class="field-label" for="cf-quota">โควตาข้อความต่อเดือนของแพ็กเกจ OA${src(c.quota_source)}</label><input id="cf-quota" type="number" min="1" class="cf-quota" value="${esc(c.monthly_quota)}">
-      <span class="helper-text">ดูได้ใน LINE Official Account Manager → แพ็กเกจ ระบบหยุดส่งทุกอย่างเมื่อถึงตัวเลขนี้ และเตือนที่ 80% / 95%</span>
-      <label class="field-label" for="cf-secret">Channel secret ${c.has_secret ? `<span class="muted">(บันทึกแล้ว ${esc(c.secret_hint)})</span>` : ''}${src(c.key_source)}</label><input id="cf-secret" type="password" class="cf-secret" autocomplete="off" placeholder="${c.has_secret ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'จาก LINE Developers → Basic settings'}">
-      <label class="field-label" for="cf-token">Channel access token (long-lived) ${c.has_token ? `<span class="muted">(บันทึกแล้ว ${esc(c.token_hint)})</span>` : ''}</label><input id="cf-token" type="password" class="cf-token" autocomplete="off" placeholder="${c.has_token ? 'ใส่ใหม่เพื่อเปลี่ยน' : 'จาก LINE Developers → Messaging API'}">
-      <label class="field-label" for="cf-friend">ลิงก์เพิ่มเพื่อน (แสดงเป็นปุ่มในหน้า LINE ของทุกบริษัท)</label><input id="cf-friend" type="url" class="cf-friend" maxlength="255" value="${esc(c.add_friend_url || '')}" placeholder="https://line.me/R/ti/p/@xxxx หรือ https://lin.ee/xxxx">
-      <span class="helper-text">ดูได้ใน LINE Official Account Manager → เพิ่มเพื่อน (Gain friends) → URL · เว้นว่างเพื่อเอาปุ่มออก</span>
-      <label class="field-label" for="cf-webhook">Webhook URL (ใส่ใน LINE Developers → Messaging API → Webhook แล้วเปิด Use webhook)</label>
-      <div class="line-add-row"><input id="cf-webhook" type="text" readonly class="cf-webhook" value="${esc(c.webhook_url)}"><button type="button" class="btn small ghost cf-copy">คัดลอก</button></div>
-      ${c.last_event_at ? `<p class="helper-text">Webhook ล่าสุด ${esc(fmtDateTime(c.last_event_at))}: ${esc(c.last_event_note)}</p>` : '<p class="helper-text">ยังไม่เคยได้รับ Webhook จาก LINE</p>'}
-      <div class="btn-row"><button type="submit" class="btn small primary">บันทึก OA กลาง</button></div>
-    </form></section>`;
-}
-
 // KSS-wide: every bot and every company against its quota, what to raise before it bites.
 async function renderLineOverview(main) {
   main.innerHTML = '<h1 class="admin-h1">LINE บอทและโควตา</h1><div class="line-overview"><p class="muted">กำลังโหลด…</p></div>';
@@ -1849,8 +1827,6 @@ async function renderLineOverview(main) {
   const chip = (lvl) => (lvl === 'ok' ? '' : `<span class="line-chip lvl-${esc(lvl)}">${LINE_LEVEL_TEXT[lvl]}</span>`);
   box.innerHTML = `
     <div class="line-msg" role="status" aria-live="polite"></div>
-    ${o.central_configured ? '' : '<div class="warn-msg" role="status"><b>OA กลางยังไม่ได้ตั้งค่า</b> — ใส่ Channel secret และ Channel access token ในฟอร์มด้านล่าง แล้วนำ Webhook URL ไปใส่ใน LINE Developers</div>'}
-    ${centralFormHtml(o.central)}
     <section class="admin-card line-reset">
       <h2>ล้างข้อมูล LINE ทั้งหมด</h2>
       <p class="helper-text">ใช้ตอนเปลี่ยนไปใช้ OA ใหม่และอยากเริ่มใหม่หมด: ลบกลุ่มที่ผูกไว้ทุกบริษัท รหัสที่ยังไม่ใช้ บอทพิเศษทุกตัว คีย์และโควตาของ OA กลาง และตัวนับข้อความเดือนนี้ · การตั้งค่าของแต่ละบริษัท (เปิดส่ง เกณฑ์ตัวเตือน ตัวเลขรายวัน เพดาน) และตัวนับเดือนก่อน ๆ ยังอยู่ · ย้อนกลับไม่ได้ และบอทยังอยู่ในกลุ่ม LINE ต้องเชิญออกเอง</p>
@@ -1868,26 +1844,11 @@ async function renderLineOverview(main) {
     </section>
     <section class="admin-card"><h2>บอท (โควตาตามแพ็กเกจ LINE OA ของแต่ละบอท)</h2>
       <div class="table-scroll"><table class="mini-table"><thead><tr><th>บอท</th><th>บริษัท</th><th>สถานะ</th><th class="num">กลุ่ม</th><th class="num">ใช้เดือนนี้</th><th class="num">โควตา</th><th>ที่มาของตัวเลข</th><th></th></tr></thead><tbody>${o.bots.map((b) => `<tr>
-        <td>${esc(b.name)}</td><td>${b.kind === 'central' ? 'ทุกบริษัท' : esc(b.company_name)}</td><td>${b.ready ? 'พร้อมส่ง' : b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}</td>
+        <td>${esc(b.name)}</td><td>${esc(b.company_name)}</td><td>${b.ready ? 'พร้อมส่ง' : b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}</td>
         <td class="num">${b.groups}</td><td class="num">${nTh(b.used)} (${b.pct}%)</td><td class="num">${nTh(b.limit)}</td><td>${b.source === 'line' ? `LINE นับจริง · Dashboard ส่ง ${nTh(b.dashboard_used)}` : (b.ready ? 'Dashboard นับเอง (LINE ไม่ตอบ)' : '-')}</td><td>${chip(b.level)}</td></tr>`).join('')}</tbody></table></div>
     </section>
-    <section class="admin-card"><h2>บริษัท (ข้อความ LINE เดือนนี้ — เพดานต่อบริษัทใช้กับ OA กลาง)</h2>
-      ${o.companies.length ? `<div class="table-scroll"><table class="mini-table"><thead><tr><th>บริษัท</th><th class="num">กลุ่ม</th><th class="num">ข้อความทั้งหมด</th><th class="num">บน OA กลาง</th><th class="num">เพดานบริษัท</th><th></th><th></th></tr></thead><tbody>${o.companies.map((c) => `<tr data-id="${c.id}">
-        <td>${esc(c.name)}</td><td class="num">${c.groups}</td><td class="num">${nTh(c.messages)}</td><td class="num">${nTh(c.central_used)} (${c.pct}%)</td><td class="num">${nTh(c.cap)}</td><td>${chip(c.level)}</td>
-        <td><button type="button" class="btn small ghost lo-open">เปิด</button></td></tr>`).join('')}</tbody></table></div>` : '<p class="helper-text">ยังไม่มีบริษัทที่ผูกกลุ่ม LINE</p>'}
-      <p class="helper-text">เปิดบริษัทเพื่อปรับเพดานข้อความของบริษัทนั้น (แท็บ LINE) · ตัวเลขนี้ใช้ออกใบแจ้งหนี้ค่าข้อความได้</p>
-    </section>`;
+    `;
   const msg = (html) => { box.querySelector('.line-msg').innerHTML = html; };
-  const f = box.querySelector('.central-form');
-  f.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
-    try {
-      await api('/api/line/central', { method: 'PUT', body: JSON.stringify({ name: f.querySelector('.cf-name').value, monthly_quota: f.querySelector('.cf-quota').value, channel_secret: f.querySelector('.cf-secret').value, access_token: f.querySelector('.cf-token').value, add_friend_url: f.querySelector('.cf-friend').value }) });
-      await renderLineOverview(main);
-      main.querySelector('.line-msg').innerHTML = '<div class="ok-msg">บันทึก OA กลางแล้ว — ถ้าเพิ่งใส่คีย์ ให้กด Verify ที่ Webhook ใน LINE Developers</div>';
-    } catch (err) { btn.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
-  });
   const lr = box.querySelector('.lr-confirm'), lrGo = box.querySelector('.lr-go');
   lr.addEventListener('input', () => { lrGo.disabled = lr.value.trim() !== 'ล้างข้อมูล LINE'; });
   lrGo.addEventListener('click', async () => {
@@ -1895,7 +1856,7 @@ async function renderLineOverview(main) {
     try {
       const r = await api('/api/line/reset', { method: 'POST', body: JSON.stringify({ confirm: lr.value.trim() }) });
       await renderLineOverview(main);
-      main.querySelector('.line-msg').innerHTML = `<div class="ok-msg">ล้างข้อมูล LINE แล้ว: ลบ ${r.groups} กลุ่ม และบอทพิเศษ ${r.bots} ตัว — ใส่คีย์ OA ใหม่ในฟอร์มด้านบนได้เลย</div>`;
+      main.querySelector('.line-msg').innerHTML = `<div class="ok-msg">ล้างข้อมูล LINE แล้ว: ลบ ${r.groups} กลุ่ม และบอทพิเศษ ${r.bots} ตัว — เชื่อม LINE OA ของแต่ละบริษัทได้ที่ Dashboard 2.0</div>`;
     } catch (err) { lrGo.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
   });
   const copy = f.querySelector('.cf-copy');
@@ -1919,7 +1880,6 @@ async function renderLineOverview(main) {
       catch (err) { ub.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
     });
   });
-  box.querySelectorAll('.lo-open').forEach((b) => b.addEventListener('click', () => { adminState.selected = { type: 'company', id: Number(b.closest('tr').dataset.id), tab: 'line' }; renderAdminMain(); }));
 }
 
 // ---------- Branch purchase audit: FMH customer ↔ POS branch ----------

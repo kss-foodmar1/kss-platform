@@ -77,7 +77,8 @@ function session() {
   // LINE: the company's cap on the shared bot (0/null falls back to 300) and the month agree with lib/lineBots.js
   const month = (await pool.query(`SELECT DATE_FORMAT(NOW() + INTERVAL 7 HOUR, '%Y-%m') AS m`))[0][0].m;
   await pool.query(`INSERT INTO company_line (company_id, webhook_key, enabled, monthly_quota) VALUES (?, 'opstest-wk', 1, 0)`, [A]);
-  const central = await require('../lib/lineBots').central();
+  const [opsBot] = await pool.query(`INSERT INTO line_bots (kind, company_id, name, webhook_key, monthly_quota) VALUES ('special', ?, 'ops test OA', ?, 300)`, [A, 'opstest' + Date.now()]);
+  const central = { id: opsBot.insertId };
   const [gi] = await pool.query(`INSERT INTO line_groups (company_id, bot_id, group_id, label) VALUES (?, ?, 'Gopstest', 'ops')`, [A, central.id]);
   await pool.query(`INSERT INTO line_usage_group (month, line_group_id, bot_id, company_id, messages) VALUES (?, ?, ?, ?, 290)`, [month, gi.insertId, central.id, A]);
   const ln = (await kss('GET', `/api/health?company_id=${A}`)).json.checks.find((c) => c.key === 'line');

@@ -1,5 +1,5 @@
 // KSS's LINE bots and a company's groups (lib/lineBots.js, lib/lineGroups.js, lib/line.js) against a
-// local mock of the LINE API: the central bot and one webhook; binding by one-use code (single use,
+// local mock of the LINE API. NOTE (2026-12-20): written for the retired KSS central OA; needs a rewrite to use a company OA (it already crashed before).
 // expiry, a wrong code, a race, guessing, a code for another bot); several groups per company, each
 // receiving only what it is set to (watchers, branches, severity), each remembering what it was told;
 // special bots (only their company, only KSS adds them); the hard quota ceiling; leaving a group.

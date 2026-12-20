@@ -361,9 +361,7 @@ async function upgradeLineSummary() {
 
 async function upgradeLineGroups() {
   // LINE moved from "one company = one OA = one group" to a registry of KSS-owned bots and any
-  // number of groups per company (lib/lineBots.js, lib/lineGroups.js). Idempotent: the central bot
-  // row is created once; each old binding becomes a group row once (the unique key stops repeats).
-  const crypto = require('crypto');
+  // number of groups per company (lib/lineBots.js, lib/lineGroups.js). Idempotent: each old binding becomes a group row once (the unique key stops repeats).
   const [qs] = await pool.query(`SHOW COLUMNS FROM line_bots LIKE 'quota_set'`);
   if (!qs.length) { await pool.query(`ALTER TABLE line_bots ADD COLUMN quota_set BOOLEAN NOT NULL DEFAULT FALSE`); console.log('  line_bots: added quota_set'); }
   const [af] = await pool.query(`SHOW COLUMNS FROM line_bots LIKE 'add_friend_url'`);
@@ -376,18 +374,17 @@ async function upgradeLineGroups() {
     const [c] = await pool.query(`SHOW COLUMNS FROM line_bind_codes LIKE ?`, [col]);
     if (!c.length) { await pool.query(`ALTER TABLE line_bind_codes ADD COLUMN ${col} ${def}`); console.log(`  line_bind_codes: added ${col}`); }
   }
-  let [[central]] = await pool.query(`SELECT id FROM line_bots WHERE kind = 'central' LIMIT 1`);
-  if (!central) {
-    const [r] = await pool.query(`INSERT INTO line_bots (kind, name, webhook_key, monthly_quota) VALUES ('central', 'KSS (OA กลาง)', ?, 300)`, [crypto.randomBytes(18).toString('hex')]);
-    central = { id: r.insertId };
-    console.log('  line_bots: created the central bot row');
-  }
+  // Sukit 2026-12-20: the shared KSS OA is gone. Its row goes, and with it (ON DELETE CASCADE) the
+  // groups, codes and delivery memory tied to it; each company connects its own OA instead.
+  const [dc] = await pool.query(`DELETE FROM line_bots WHERE kind = 'central'`);
+  if (dc.affectedRows) console.log('  line_bots: removed the retired KSS central OA and its groups');
   const month = new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 7);
   const [old] = await pool.query(`SELECT * FROM company_line WHERE mode = 'own' AND channel_secret_enc IS NOT NULL AND access_token_enc IS NOT NULL OR group_id IS NOT NULL`);
   let moved = 0;
   for (const r of old) {
-    let botId = central.id;
-    if (r.mode !== 'shared') {
+    if (r.mode === 'shared') continue; // was on the retired KSS central OA
+    let botId = null;
+    {
       // The company's own OA: its keys and its webhook address move to a bot KSS now owns.
       const [[b]] = await pool.query(`SELECT id FROM line_bots WHERE webhook_key = ?`, [r.webhook_key]);
       if (b) botId = b.id;

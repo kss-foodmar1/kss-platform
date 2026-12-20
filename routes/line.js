@@ -14,10 +14,8 @@
 //   PUT    /api/line/companies/:id/bots/:bid            KSS only: { name, monthly_quota, active, channel_secret, access_token }
 //   DELETE /api/line/companies/:id/bots/:bid            KSS only: remove a special bot that has no groups
 //   GET    /api/line/shared                             KSS only: every bot and company against its quota, and who is near the ceiling
-//   POST   /api/line/reset                              KSS only: { confirm: 'ล้างข้อมูล LINE' } remove every group, code, special bot, central keys and this month's count
-//   PUT    /api/line/central                            KSS only: { name, monthly_quota, channel_secret, access_token } the central OA
+//   POST   /api/line/reset                              KSS only: { confirm: 'ล้างข้อมูล LINE' } remove every group, code, OA and this month's count
 //   POST   /api/line/companies/:id/groups/:gid/send     the summary to one group now, as its settings pick
-//   POST   /api/webhooks/line                           LINE → us, the central bot (HMAC-signed)
 //   POST   /api/webhooks/line/:key                      LINE → us, a special bot (HMAC-signed)
 const express = require('express');
 const { requireAuth } = require('../middleware/auth');
@@ -43,7 +41,6 @@ async function companyAccess(req, res, next) {
   next();
 }
 const intParam = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; };
-// company_status: KSS's own demo companies may use the KSS central OA (Notion 24); customers use their own.
 const viewOf = async (req) => {
   const [[c]] = await pool.query(`SELECT status FROM companies WHERE id = ?`, [req.companyId]);
   return { ...(await line.publicView(req.companyId, baseUrl(req), { kss: isKss(req) })), is_kss: isKss(req), company_status: c ? c.status : null };
@@ -54,7 +51,7 @@ const send = (fn) => wrap(async (req, res) => {
 const kssOnly = (req, res, next) => (isKss(req) ? next() : res.status(403).json({ error: 'เฉพาะทีม KSS' }));
 
 router.use(requireAuth);
-const sharedView = async (req) => ({ ...(await line.bots.overview()), central: line.bots.publicBot(await line.bots.central(), baseUrl(req), { kss: true }) });
+const sharedView = async (req) => ({ ...(await line.bots.overview()) });
 router.get('/shared', kssOnly, send(async (req, res) => res.json(await sharedView(req))));
 // Start LINE over (KSS only). The caller types the phrase, so a stray click cannot wipe it.
 const RESET_PHRASE = 'ล้างข้อมูล LINE';
@@ -63,12 +60,6 @@ router.post('/reset', kssOnly, send(async (req, res) => {
   const r = await line.bots.resetAll();
   console.warn(JSON.stringify({ event: 'line_reset', by: req.user.id, email: req.user.email, groups: r.groups, special_bots: r.bots, month: r.month, at: new Date().toISOString() }));
   res.json({ ok: true, ...r, ...(await sharedView(req)) });
-}));
-// The central OA's keys and plan quota: KSS enters them here (encrypted), instead of Railway Variables.
-router.put('/central', kssOnly, send(async (req, res) => {
-  const b = req.body || {};
-  await line.bots.updateCentral({ name: b.name, monthly_quota: b.monthly_quota, channel_secret: b.channel_secret, access_token: b.access_token, add_friend_url: b.add_friend_url });
-  res.json(await sharedView(req));
 }));
 router.get('/companies/:id', companyAccess, send(async (req, res) => res.json(await viewOf(req))));
 router.put('/companies/:id', companyAccess, send(async (req, res) => {
@@ -91,9 +82,9 @@ router.post('/companies/:id/codes', companyAccess, send(async (req, res) => {
   const b = req.body || {};
   const available = await line.bots.botsFor(req.companyId);
   const bot = b.bot_id ? available.find((x) => x.id === intParam(b.bot_id)) : available[0];
-  if (!bot) return res.status(404).json({ error: 'ไม่พบบอทนี้' });
+  if (!bot) return res.status(409).json({ error: 'บริษัทนี้ยังไม่ได้เชื่อม LINE OA ของตัวเอง ทีม KSS เชื่อมให้ที่ ตั้งค่า › LINE' });
   if (!bot.active) return res.status(409).json({ error: `บอท "${bot.name}" ถูกปิดอยู่` });
-  if (!line.bots.usable(bot)) return res.status(409).json({ error: line.bots.isCentral(bot) ? 'OA กลางของ KSS ยังไม่ได้ตั้งค่า — ทีม KSS ใส่คีย์ได้ที่ Admin → LINE บอทและโควตา' : `บอท "${bot.name}" ยังไม่ได้ใส่ Channel secret / Access token` });
+  if (!line.bots.usable(bot)) return res.status(409).json({ error: `LINE OA "${bot.name}" ยังไม่ได้ใส่ Channel secret / Access token` });
   await line.groups.createCode(req.companyId, bot.id, b.label);
   res.json(await viewOf(req));
 }));
@@ -183,10 +174,6 @@ router.delete('/companies/:id/oa', companyAccess, kssOnly, send(async (req, res)
 
 // Mounted without auth: LINE signs the body.
 const webhookRouter = express.Router();
-webhookRouter.post('/', wrap(async (req, res) => {
-  const code = await line.handleCentralWebhook(req.rawBody, req.get('x-line-signature'), req.body);
-  res.status(code).json({ ok: code === 200 });
-}));
 webhookRouter.post('/:key', wrap(async (req, res) => {
   const code = await line.handleWebhook(req.params.key, req.rawBody, req.get('x-line-signature'), req.body);
   res.status(code).json({ ok: code === 200 });
