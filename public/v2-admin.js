@@ -257,14 +257,27 @@
     body.querySelectorAll('[data-open]').forEach((x) => x.addEventListener('click', () => open(x.closest('[data-b]').dataset.b, true)));
     body.querySelectorAll('[data-del]').forEach((x) => x.addEventListener('click', () => {
       const b = list.find((y) => String(y.id) === x.closest('[data-b]').dataset.b);
-      ctx.confirmBox(`ลบแดชบอร์ด "${b.name}" ของ ${name}? รายงานไม่ถูกลบ`, async () => {
+      if (!b) return boards(body, id, name);
+      const n = (b.items || []).length;
+      ctx.confirmBox(`ลบแดชบอร์ด "${b.name}" ของ ${name}? กราฟ ${n} กราฟที่จัดไว้จะหายทันที ทุกคนในบริษัทนั้นจะไม่เห็นแดชบอร์ดนี้อีก และกู้คืนไม่ได้ (ตัวรายงานไม่ถูกลบ)`, async () => {
         try { await api(`/api/v2/dashboards/${b.id}?company_id=${id}`, { method: 'DELETE' }); await boards(body, id, name); }
         catch (e) { $('#b-err', body).textContent = e.message; }
       });
     }));
-    $('#b-new', body).addEventListener('click', async () => {
-      try { const n = await api(`/api/v2/dashboards?company_id=${id}`, { method: 'POST', body: J({ name: 'แดชบอร์ดใหม่', items: [] }) }); open(n.id, true); }
-      catch (e) { $('#b-err', body).textContent = e.message; }
+    // Ask for the name first: the customer sees the new dashboard as soon as it exists.
+    $('#b-new', body).addEventListener('click', () => {
+      ctx.openModal('แดชบอร์ดใหม่ของ ' + name, `<form id="bn" class="picker" novalidate><label for="bn-in">ชื่อแดชบอร์ด (ลูกค้าเห็นชื่อนี้)</label><input id="bn-in" maxlength="120" required placeholder="เช่น ภาพรวมครัวกลาง"><p class="err" id="bn-err" role="alert"></p><div class="edit-bar"><button class="btn primary" type="submit" id="bn-go">สร้างแล้วเปิดเพื่อจัด</button></div></form>`);
+      $('#bn-in').focus();
+      $('#bn').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const nm = $('#bn-in').value.trim();
+        if (!nm) { $('#bn-err').textContent = 'ใส่ชื่อก่อน'; return; }
+        const go = $('#bn-go'); if (go.disabled) return; go.disabled = true; go.textContent = 'กำลังสร้าง…';
+        try {
+          const n = await api(`/api/v2/dashboards?company_id=${id}`, { method: 'POST', body: J({ name: nm, items: [] }) });
+          ctx.closeModal(); open(n.id, true);
+        } catch (err) { $('#bn-err').textContent = err.message; go.disabled = false; go.textContent = 'สร้างแล้วเปิดเพื่อจัด'; }
+      });
     });
   }
   window.V2Admin = { render };

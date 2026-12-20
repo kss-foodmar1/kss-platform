@@ -268,6 +268,9 @@
     'โควตา FMH เดือนนี้': 'FMH quota this month',
     'ยอดขาย POS มีถึงวันที่': 'POS sales up to',
     'ผู้ดูแล KSS': 'KSS admin',
+    'ชื่อแดชบอร์ด (ลูกค้าเห็นชื่อนี้)': 'Dashboard name (the customer sees it)',
+    'สร้างแล้วเปิดเพื่อจัด': 'Create and open to arrange',
+    'กำลังสร้าง…': 'Creating…',
     'แดชบอร์ด': 'Dashboards',
     'เปิดเพื่อจัด': 'Open to arrange',
     '+ แดชบอร์ดใหม่': '+ New dashboard',
@@ -355,6 +358,8 @@
     'สาขาซื้อจากครัวกลางน้อยผิดปกติ': 'Outlets buying unusually little from the central kitchen',
   });
   D.patterns.push(
+    ['แดชบอร์ดใหม่ของ {0}', 'New dashboard for {0}'],
+    ['ลบแดชบอร์ด "{0}" ของ {1}? กราฟ {2} กราฟที่จัดไว้จะหายทันที ทุกคนในบริษัทนั้นจะไม่เห็นแดชบอร์ดนี้อีก และกู้คืนไม่ได้ (ตัวรายงานไม่ถูกลบ)', 'Delete dashboard "{0}" of {1}? Its {2} charts go at once, nobody in that company will see it again, and it cannot be restored (the reports stay)'],
     ['แดชบอร์ดของ {0}', 'Dashboards of {0}'],
     ['กด "เปิดเพื่อจัด" แล้วใช้ "จัดการแดชบอร์ด" เพิ่ม ย้าย หรือเอากราฟออกแทนลูกค้า ทุกคนในบริษัทนั้นเห็นการเปลี่ยนทันที', 'Press "Open to arrange", then "Edit dashboard" to add, move or remove charts for the customer; everyone in that company sees the change at once'],
     ['เลือกบริษัท ({0})', 'Choose company ({0})'],
