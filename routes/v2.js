@@ -71,8 +71,23 @@ const validItems = (items) => (Array.isArray(items) ? items : [])
   .map((i) => ({ report: i.report, chart: i.chart, ...(i.wide ? { wide: true } : {}) }));
 const shape = (d) => ({ id: d.id, name: d.name, items: JSON.parse(d.items_json || '[]'), sort_order: d.sort_order, updated_at: d.updated_at });
 
+// The table is made by schema.sql on boot; made here too if that step was skipped.
+let tableChecked = false;
+async function ensureTable() {
+  if (tableChecked) return;
+  await pool.query(`CREATE TABLE IF NOT EXISTS v2_dashboards (
+    id INT AUTO_INCREMENT PRIMARY KEY, company_id INT NOT NULL, name VARCHAR(120) NOT NULL, items_json TEXT NOT NULL,
+    sort_order INT NOT NULL DEFAULT 0, created_by INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX (company_id)
+  ) DEFAULT CHARSET=utf8mb4`);
+  tableChecked = true;
+}
+router.use('/dashboards', (req, res, next) => ensureTable().then(() => next(), next));
+
 router.get('/dashboards', wrap(async (req, res) => {
   const cid = companyOf(req, res); if (!cid) return;
+  const [[co]] = await pool.query(`SELECT id FROM companies WHERE id = ?`, [cid]);
+  if (!co) return res.status(404).json({ error: 'ไม่พบบริษัทนี้ เลือกบริษัทใหม่จากรายการมุมขวาบน' });
   let [rows] = await pool.query(`SELECT * FROM v2_dashboards WHERE company_id = ? ORDER BY sort_order, id`, [cid]);
   if (!rows.length) {
     await pool.query(`INSERT INTO v2_dashboards (company_id, name, items_json, created_by) VALUES (?, ?, ?, NULL)`, [cid, 'ภาพรวมการซื้อ', JSON.stringify(STARTER)]);
@@ -113,5 +128,14 @@ router.delete('/dashboards/:did', wrap(async (req, res) => {
   if (!r.affectedRows) return res.status(404).json({ error: 'ไม่พบแดชบอร์ดนี้' });
   res.json({ ok: true });
 }));
+
+// Errors: logged in full; KSS staff also see the reason on screen, so a
+// problem on staging can be read without opening the server logs.
+router.use((err, req, res, next) => {
+  console.error('v2 API error', req.method, req.originalUrl, err);
+  if (res.headersSent) return next(err);
+  const staff = req.user && isSuperadmin(req.user);
+  res.status(500).json({ error: staff ? `ระบบขัดข้อง: ${err.code || ''} ${err.message}`.trim() : 'ระบบขัดข้อง ลองโหลดหน้าใหม่อีกครั้ง ถ้ายังไม่ได้แจ้งทีม KSS' });
+});
 
 module.exports = router;
