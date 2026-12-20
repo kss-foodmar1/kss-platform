@@ -25,6 +25,18 @@
     ['line', 'LINE'],
     ['pos', 'ยอดขาย POS'],
     ['files', 'ไฟล์ FMH และโควตา'],
+    ['billing', 'ชำระเงิน'],
+    ['support', 'เรื่องที่แจ้ง'],
+  ];
+  // KSS-wide pages (round 2), carried over from the old Admin Console (public/v2-admin-legacy.js).
+  const PAGES = [
+    ['', 'งานวันนี้'],
+    ['support', 'เรื่องที่ลูกค้าแจ้ง'],
+    ['self-serve', 'ลูกค้าสมัครเอง'],
+    ['line', 'LINE ทุกบริษัท'],
+    ['fmh', 'ตรวจ FMH'],
+    ['news', 'ข่าวสาร'],
+    ['staff', 'บัญชีทีม KSS'],
   ];
   let ctx = null;
   let meta = null;
@@ -51,7 +63,7 @@
         <a class="btn primary" href="/v2/admin/new" data-link>+ สร้างบริษัท</a></div>
       <div class="settings admin">
         <nav class="snav adm-nav" aria-label="บริษัท">
-          <a href="/v2/admin/staff" data-link ${kind === 'staff' ? 'aria-current="page"' : ''}>บัญชีทีม KSS</a>
+          ${PAGES.map(([k, l]) => `<a href="/v2/admin${k ? '/' + k : ''}" data-link ${(kind || '') === k ? 'aria-current="page"' : ''}>${esc(l)}</a>`).join('')}
           <details class="adm-pick" ${kind ? '' : 'open'}><summary>เลือกบริษัท (${NF(companies.length)})</summary>
           <input type="search" id="adm-q" placeholder="ค้นหาชื่อ / รหัส KSS-…" aria-label="ค้นหาบริษัท" value="${esc(lastQ)}">
           <p class="muted small" id="adm-none" hidden>ไม่พบบริษัทที่ตรงกับคำค้น</p>
@@ -77,7 +89,13 @@
       if (kind === 'new') return newCompany(body);
       if (kind === 'staff') return window.V2Settings.renderSection(body, { ...ctx, companyId: 'kss', isKss: true }, 'users');
       if (kind === 'companies' && id) return company(body, Number(id), tab || 'overview', sub);
-      body.innerHTML = '<div class="empty"><p>เลือกบริษัทจากรายการด้านซ้าย หรือกด "+ สร้างบริษัท"</p></div>';
+      const L = window.V2Legacy;
+      if (kind === 'support') return L.inbox(body, ctx);
+      if (kind === 'self-serve') return L.selfServe(body, ctx);
+      if (kind === 'line') return L.line(body, ctx);
+      if (kind === 'fmh') return L.fmh(body, ctx);
+      if (kind === 'news') return L.news(body, ctx);
+      return L.home(body, ctx);
     } catch (e) { ctx.errorBox(body, e, () => render(main, c, path)); }
   }
 
@@ -125,6 +143,8 @@
     const inner = $('#co-body', body);
     const sctx = { ...ctx, companyId: id, companyName: c.name, isKss: true, isAdmin: true };
     if (tab === 'overview') return overview(inner, c, data.sync_status || []);
+    if (tab === 'billing') return window.V2Legacy.billing(inner, ctx, id);
+    if (tab === 'support') return window.V2Legacy.support(inner, ctx, id);
     // LINE cards page of a group keeps the admin address: /v2/admin/companies/<id>/line/<gid>.
     sctx.go = (url) => ctx.go(url.replace(/^\/v2\/settings\/line/, `/v2/admin/companies/${id}/line`));
     return window.V2Settings.renderSection(inner, sctx, tab, sub);
