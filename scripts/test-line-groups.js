@@ -1,5 +1,6 @@
 // KSS's LINE bots and a company's groups (lib/lineBots.js, lib/lineGroups.js, lib/line.js) against a
-// local mock of the LINE API. NOTE (2026-12-20): written for the retired KSS central OA; needs a rewrite to use a company OA (it already crashed before).
+// local mock of the LINE API. Since 2026-12-20 there is no shared KSS OA: "central" below is company A's own OA
+// (codes for B are issued on it only to exercise the binding rules).
 // expiry, a wrong code, a race, guessing, a code for another bot); several groups per company, each
 // receiving only what it is set to (watchers, branches, severity), each remembering what it was told;
 // special bots (only their company, only KSS adds them); the hard quota ceiling; leaving a group.
@@ -32,17 +33,14 @@ const text = (s) => JSON.stringify(s.body.messages);
 (async () => {
   await new Promise((r) => mock.listen(0, '127.0.0.1', r));
   process.env.LINE_API_BASE = `http://127.0.0.1:${mock.address().port}`;
-  const SECRET = 'central-secret-123', TOKEN = 'central-token-456';
-  delete process.env.LINE_CHANNEL_SECRET; delete process.env.LINE_CHANNEL_ACCESS_TOKEN;
-  process.env.LINE_MONTHLY_QUOTA = '1000';
+  const SECRET = 'oa-secret-123', TOKEN = 'oa-token-456';
   const line = require('../lib/line');
   const alerts = require('../lib/alerts');
   const { bots, groups } = line;
   const mk = async (n) => (await pool.query(`INSERT INTO companies (name, status) VALUES (?, 'demo')`, [n]))[0].insertId;
   const [A, B] = [await mk('LINE groups test A'), await mk('LINE groups test B')];
   for (const id of [A, B]) await line.ensure(id);
-  const central = await bots.central();
-  await pool.query(`DELETE FROM line_usage_group WHERE bot_id = ?`, [central.id]); // a clean month on the shared bot
+  const central = await bots.addSpecial(A, { name: 'OA ของ A', channel_secret: SECRET, access_token: TOKEN, monthly_quota: 1000 });
 
   // The watchers' findings are fixtures, so what each group receives is exactly known.
   const TODAY = alerts.bkkToday();
@@ -54,20 +52,15 @@ const text = (s) => JSON.stringify(s.body.messages);
   const post = async (secret, events, k) => {
     const raw = Buffer.from(JSON.stringify({ events }));
     const sig = crypto.createHmac('sha256', secret).update(raw).digest('base64');
-    return k ? line.handleWebhook(k, raw, sig, JSON.parse(raw.toString())) : line.handleCentralWebhook(raw, sig, JSON.parse(raw.toString()));
+    return line.handleWebhook(k || central.webhook_key, raw, sig, JSON.parse(raw.toString()));
   };
   const say = (groupId, t, rt = 'rt') => ({ type: 'message', source: { type: 'group', groupId }, replyToken: rt, message: { type: 'text', text: t } });
   const replies = () => sent.filter((s) => s.url === '/v2/bot/message/reply');
   const lastReply = () => { const r = replies(); return r.length ? text(r[r.length - 1]) : ''; };
 
-  // ---- the central bot ----
-  check('central bot starts with no keys', (await bots.central()).channel_secret_enc === null && !(await bots.centralReady()));
-  check('central webhook is 404 while its keys are not set', (await post(SECRET, [])) === 404);
-  let err = null; try { await groups.createCode(A, central.id); await line.sendAlert(A); } catch (e) { err = e; }
-  check('nothing can be sent while the central bot is unconfigured', err && /ผูกกลุ่ม/.test(err.message));
-  process.env.LINE_CHANNEL_SECRET = SECRET; process.env.LINE_CHANNEL_ACCESS_TOKEN = TOKEN;
-  check('central webhook: wrong signature → 401, right one → 200', (await post('nope', [])) === 401 && (await post(SECRET, [])) === 200);
-  await pool.query(`DELETE FROM line_bind_codes WHERE company_id IN (?, ?)`, [A, B]);
+  // ---- the company OA's webhook ----
+  check('webhook: wrong signature → 401, right one → 200', (await post('nope', [])) === 401 && (await post(SECRET, [])) === 200);
+  let err = null;
 
   // ---- binding by code ----
   const codeA1 = await groups.createCode(A, central.id, 'ผู้บริหาร'), codeB1 = await groups.createCode(B, central.id, '');
@@ -114,8 +107,10 @@ const text = (s) => JSON.stringify(s.body.messages);
   await pool.query(`DELETE FROM line_bind_codes WHERE company_id = ?`, [B]);
 
   // ---- three more groups for A, each set to receive something different ----
-  const mkGroup = async (company, bot, gid, label) => { const c = await groups.createCode(company, bot.id, label); const r = await groups.tryBind(bot, gid, c.code); return r.group_row_id; };
+  const mkGroup = async (company, bot, gid, label) => { const c = await groups.createCode(company, bot.id, label); const r = await groups.tryBind(bot, gid, c.code); await groups.updateGroup(company, r.group_row_id, { watchers: null, numbers: true }); return r.group_row_id; };
+  // New groups start with no card (Sukit 2026-12-20); these tests use groups that get every card.
   const g1 = ga[0].id; // everything
+  await groups.updateGroup(A, g1, { watchers: null, numbers: true });
   const g2 = await mkGroup(A, central, 'G-bn', 'สาขาบางนา');
   const g3 = await mkGroup(A, central, 'G-crit', 'เฉพาะวิกฤต');
   const g4 = await mkGroup(A, central, 'G-so', 'ฝ่ายขาย');
@@ -193,27 +188,22 @@ const text = (s) => JSON.stringify(s.body.messages);
   const use = async (company, bot) => bots.usedByCompany(company, { botId: bot.id });
   const [[ur]] = await pool.query(`SELECT messages FROM line_usage_group WHERE line_group_id = ? AND month = ?`, [g2, bots.monthOf()]);
   check('each push is charged by group size (8 members from LINE) per group', ur.messages % 8 === 0 && ur.messages >= 8 && (await use(A, central)) > 0, String(ur.messages));
-  await pool.query(`UPDATE company_line SET monthly_quota = ? WHERE company_id = ?`, [(await use(A, central)) + 5, A]);
+  await pool.query(`UPDATE line_bots SET monthly_quota = ? WHERE id = ?`, [(await bots.usedByBot(central.id)) + 5, central.id]);
   let q = await bots.quotaOf(A);
-  check('the company cap on the central bot shows as nearly full', ['high', 'full'].includes(q.level), JSON.stringify(q.bots[0]));
+  check('the OA\'s plan shows as nearly full', ['high', 'full'].includes(q.level), JSON.stringify(q.bots[0]));
   sent.length = 0;
   FIX = FIX.map((x) => (x.finding_key === 'C-BN' ? { ...x, sig: 's9' } : x));
   const rq = await line.sendAlert(A, { base: 'https://app.test' });
-  check('at the cap NOTHING is sent — a critical finding included', !rq.sent && pushes().length === 0 && /เต็มแล้ว/.test(rq.reason || ''), JSON.stringify(rq));
+  check('at the cap NOTHING is sent — a critical finding included', !rq.sent && pushes().length === 0 && /เต็มแล้ว|ไม่พอ/.test(rq.reason || ''), JSON.stringify(rq));
   check('…and force does not get past it either', !(await line.sendAlert(A, { force: true })).sent && pushes().length === 0);
   err = null; try { await line.sendTest(A, g1); } catch (e) { err = e; }
   check('a test message respects the ceiling too', err && err.status === 409);
-  await pool.query(`UPDATE company_line SET monthly_quota = 100000 WHERE company_id = ?`, [A]);
-  process.env.LINE_MONTHLY_QUOTA = String((await bots.usedByBot(central.id)) + 3);
-  const rp = await line.sendAlert(A, { base: 'https://app.test' });
-  check('the whole plan\'s ceiling stops everyone, with its own message', !rp.sent && /OA กลาง/.test(rp.reason || ''), JSON.stringify(rp));
-  process.env.LINE_MONTHLY_QUOTA = '1000';
-  await pool.query(`UPDATE company_line SET monthly_quota = 100000 WHERE company_id = ?`, [A]);
+  await pool.query(`UPDATE line_bots SET monthly_quota = 100000 WHERE id = ?`, [central.id]);
   const used0 = await use(A, central);
   await line.sendTest(A, g1);
   check('a test message is counted', (await use(A, central)) === used0 + 8 && pushes('G1').length === 1 && /ทดสอบ/.test(to('G1')));
   const ov = await bots.overview();
-  check('KSS overview: every bot with its use, every company with its cap and level', ov.bots.some((b) => b.kind === 'central') && ov.companies.find((c) => c.id === A).groups === 5 && Array.isArray(ov.warnings));
+  check('KSS overview: every bot with its use, every company with its cap and level', ov.bots.some((b) => b.id === central.id) && ov.companies.find((c) => c.id === A).groups === 5 && Array.isArray(ov.warnings));
   const ovG = ov.groups.filter((g) => g.company_id === A);
   check('KSS overview lists every bound group with company, bot and whether it still sends', ovG.length === 5 && ovG.every((g) => g.company_name && g.bot_name && typeof g.sending === 'boolean' && typeof g.enabled === 'boolean'));
   const lv = bots.levelOf;
@@ -224,19 +214,20 @@ const text = (s) => JSON.stringify(s.body.messages);
   check('a special bot needs a name and both keys', err && err.status === 400);
   const SP = { secret: 'special-secret-1', token: 'special-token-2' };
   const sb = await bots.addSpecial(A, { name: 'บอทแบรนด์ A', channel_secret: SP.secret, access_token: SP.token, monthly_quota: 30 });
-  check('a special bot is listed for its company only', (await bots.botsFor(A)).some((b) => b.id === sb.id) && !(await bots.botsFor(B)).some((b) => b.id === sb.id));
+  check('a second OA is listed for its company only', (await bots.botsFor(A)).some((b) => b.id === sb.id) && !(await bots.botsFor(B)).some((b) => b.id === sb.id));
   check('its keys are encrypted at rest', !JSON.stringify((await bots.get(sb.id))).includes(SP.secret) && !JSON.stringify((await bots.get(sb.id))).includes(SP.token));
   const cs = await groups.createCode(A, sb.id, 'แบรนด์');
   check('a code for one bot does not bind under another bot', (await groups.tryBind(central, 'G-wrongbot', cs.code)).status === 'invalid');
   const bound = await post(SP.secret, [say('G-sp', `ผูก ${cs.code}`)], sb.webhook_key);
   const gsp = (await groups.groupsOf(A)).find((g) => g.group_id === 'G-sp');
+  if (gsp) await groups.updateGroup(A, gsp.id, { watchers: null, numbers: true });
   check('the special bot binds through its own webhook, replying with its own token', bound === 200 && gsp && gsp.bot_id === sb.id && replies().pop().auth === `Bearer ${SP.token}`);
-  check('the special bot\'s webhook refuses the central secret', (await post(SECRET, [], sb.webhook_key)) === 401);
+  check('the second OA\'s webhook refuses the first OA\'s secret', (await post(SECRET, [], sb.webhook_key)) === 401);
   FIX = FIX.map((x) => ({ ...x, sig: x.sig + 'n' }));
   sent.length = 0;
   await line.sendAlert(A, { base: 'https://app.test' });
   check('a group of the special bot is sent with the special bot\'s token', pushes('G-sp').length === 1 && sent.find((s) => s.body.to === 'G-sp').auth === `Bearer ${SP.token}` && sent.find((s) => s.body.to === 'G1').auth === `Bearer ${TOKEN}`);
-  check('its usage counts against its own plan, not the central one', (await bots.usedByBot(sb.id)) === 8 && (await bots.quotaOf(A)).bots.find((b) => b.bot_id === sb.id).limit === 30);
+  check('its usage counts against its own plan, not the first OA\'s', (await bots.usedByBot(sb.id)) === 8 && (await bots.quotaOf(A)).bots.find((b) => b.bot_id === sb.id).limit === 30);
   await bots.updateSpecial(A, sb.id, { active: false });
   FIX = FIX.map((x) => ({ ...x, sig: x.sig + 'm' }));
   sent.length = 0;
@@ -267,32 +258,11 @@ const text = (s) => JSON.stringify(s.body.messages);
   check('undecryptable bot keys: pages still load, bot shown as not ready', junkOk && junkReady === false);
   await pool.query(`DELETE FROM line_bots WHERE name = 'junk-keys'`);
 
-  // ---- central OA set up in Admin (keys encrypted in the DB), Railway env only a fallback ----
-  {
-    const envS = process.env.LINE_CHANNEL_SECRET, envT = process.env.LINE_CHANNEL_ACCESS_TOKEN, envQ = process.env.LINE_MONTHLY_QUOTA;
-    process.env.LINE_MONTHLY_QUOTA = '777';
-    const c0 = await bots.central();
-    check('env keys and quota used while Admin has none', bots.keysOf(c0).secret === envS && bots.limitOf(c0) === 777 && bots.publicBot(c0, 'http://x', { kss: true }).key_source === 'env');
-    let e1 = null; try { await bots.updateCentral({ channel_secret: 'admin-secret-1' }); } catch (e) { e1 = e; }
-    check('central keys must come as a pair', e1 && /ทั้ง/.test(e1.message) && (await bots.central()).channel_secret_enc === null);
-    await bots.updateCentral({ channel_secret: 'admin-secret-1', access_token: 'admin-token-1234', monthly_quota: 5000 });
-    const c1 = await bots.central();
-    const pub = bots.publicBot(c1, 'http://x', { kss: true });
-    check('Admin keys and quota win over Railway env', bots.keysOf(c1).secret === 'admin-secret-1' && bots.limitOf(c1) === 5000 && pub.key_source === 'admin' && pub.quota_source === 'admin');
-    check('saved keys never come back, only the last 4', !JSON.stringify(pub).includes('admin-secret-1') && /1234/.test(pub.token_hint) && c1.access_token_enc !== 'admin-token-1234');
-    await bots.updateCentral({ channel_secret: '', access_token: '', monthly_quota: '' });
-    check('empty fields keep what is saved', bots.keysOf(await bots.central()).token === 'admin-token-1234' && bots.limitOf(await bots.central()) === 5000);
-    check('central webhook checks the Admin secret', (await post('admin-secret-1', [])) === 200 && (await post(envS, [])) === 401);
-    await pool.query(`UPDATE line_bots SET channel_secret_enc = NULL, access_token_enc = NULL, quota_set = 0, monthly_quota = 300 WHERE kind = 'central'`);
-    if (envQ === undefined) delete process.env.LINE_MONTHLY_QUOTA; else process.env.LINE_MONTHLY_QUOTA = envQ;
-    check('back to env after the Admin values are cleared', bots.keysOf(await bots.central()).token === envT);
-  }
-
   // ---- LINE's own count wins: the same OA may be used elsewhere ----
   {
     const g1 = (await groups.groupsOf(A)).find((g) => g.bot_id === central.id && g.enabled);
-    if (!g1) { check('quota from LINE: a central group to test with', false); } else {
-      const c0 = await bots.central();
+    if (!g1) { check('quota from LINE: a group to test with', false); } else {
+      const c0 = await bots.get(central.id);
       lineQuota = { value: 300, used: 296 }; // LINE: 296 of 300 used, most of it not sent by this Dashboard
       await bots.lineUsage(c0, { fresh: true });
       const p = await bots.planOf(c0);
@@ -300,8 +270,8 @@ const text = (s) => JSON.stringify(s.body.messages);
       let e1 = null; try { await line.sendTest(A, g1.id); } catch (e) { e1 = e; }
       check('no room by LINE\'s count: test refused before pushing, says other senders count', e1 && e1.status === 409 && /ส่งจากที่อื่น|ไม่พอ/.test(e1.message), e1 && e1.message);
       const q = await bots.quotaOf(A);
-      const cb = q.bots.find((b) => b.kind === 'central');
-      check('company view shows LINE as the source and the Dashboard part', cb.source === 'line' && cb.pool_used === 296 && typeof cb.dashboard_used === 'number', JSON.stringify(cb));
+      const cb = q.bots.find((b) => b.bot_id === central.id);
+      check('company view shows LINE as the source and the Dashboard part', cb.source === 'line' && cb.used === 296 && typeof cb.dashboard_used === 'number', JSON.stringify(cb));
       // LINE says 429 although its count looked fine (another sender used the rest just now)
       lineQuota = { value: 300, used: 10 }; await bots.lineUsage(c0, { fresh: true });
       full429 = true;
@@ -324,38 +294,17 @@ const text = (s) => JSON.stringify(s.body.messages);
     check('old binding moved to a special bot + group, old columns cleared', moved && moved.bot_kind === 'special' && !legacy.group_id && !legacy.channel_secret_enc, JSON.stringify({ moved: !!moved, legacy }));
     await groups.removeGroup(B, moved.id); await bots.removeSpecial(B, moved.bot_id);
     execSync('node db/migrate.js', { env: process.env, stdio: 'ignore' });
-    check('a deleted migrated bot is not recreated on the next boot', !(await groups.groupsOf(B)).some((g) => g.group_id === 'Glegacy-B') && (await bots.botsFor(B)).length === 1);
-  }
-
-  // ---- the add-friend link KSS sets, shown to companies ----
-  {
-    const vi = await line.publicView(A, 'http://x', { kss: false });
-    const cbv = vi.bots.find((b) => b.kind === 'central');
-    check('the bot\'s LINE ID and display name come from LINE, shown to companies', cbv.basic_id === '@783yafih' && cbv.display_name === 'KSS Insight', JSON.stringify(cbv));
-    let e = null; try { await bots.updateCentral({ add_friend_url: 'https://evil.example/@x' }); } catch (x) { e = x; }
-    check('add-friend link: only LINE addresses accepted', e && /ลิงก์ของ LINE/.test(e.message));
-    let e2 = null; try { await bots.updateCentral({ add_friend_url: 'http://line.me/R/ti/p/@abc' }); } catch (x) { e2 = x; }
-    check('add-friend link: https only', !!e2);
-    await bots.updateCentral({ add_friend_url: 'https://line.me/R/ti/p/@783yafih' });
-    const v = await line.publicView(A, 'http://x', { kss: false });
-    check('a company admin sees the central bot\'s add-friend link (and no keys)', v.bots.find((b) => b.kind === 'central').add_friend_url === 'https://line.me/R/ti/p/@783yafih' && !JSON.stringify(v.bots).includes('webhook'));
-    await bots.updateCentral({ add_friend_url: 'https://lin.ee/AbC123' });
-    check('lin.ee short links accepted', (await bots.central()).add_friend_url === 'https://lin.ee/AbC123');
-    await bots.updateCentral({ add_friend_url: '' });
-    check('an empty field removes the link', !(await bots.central()).add_friend_url);
-    await bots.updateCentral({ add_friend_url: 'https://line.me/R/ti/p/@783yafih' });
+    check('a deleted migrated bot is not recreated on the next boot', !(await groups.groupsOf(B)).some((g) => g.group_id === 'Glegacy-B') && (await bots.botsFor(B)).length === 0);
   }
 
   // ---- start LINE over (KSS) ----
   {
-    await bots.updateCentral({ channel_secret: 'reset-secret', access_token: 'reset-token-9999', monthly_quota: 5000 });
     await bots.addSpecial(A, { name: 'ก่อนล้าง', channel_secret: 's', access_token: 't', monthly_quota: 300 });
-    await groups.createCode(A, (await bots.central()).id, 'รหัสค้าง');
+    await groups.createCode(A, central.id, 'รหัสค้าง');
     const r = await bots.resetAll();
     const [[n]] = await pool.query(`SELECT (SELECT COUNT(*) FROM line_groups) g, (SELECT COUNT(*) FROM line_bind_codes) c, (SELECT COUNT(*) FROM line_group_sent) s, (SELECT COUNT(*) FROM line_bots WHERE kind = 'special') b, (SELECT COUNT(*) FROM line_usage_group WHERE month = ?) u`, [bots.monthOf()]);
-    const c1 = await bots.central();
     check('reset: no groups, codes, delivery memory, special bots or this month\'s count left', r.groups >= 1 && r.bots >= 1 && !n.g && !n.c && !n.s && !n.b && !n.u, JSON.stringify({ r, n }));
-    check('reset: central bot kept but its keys, quota and add-friend link cleared', c1 && !c1.channel_secret_enc && !c1.access_token_enc && !c1.quota_set && c1.monthly_quota === 300 && !c1.add_friend_url);
+    check('reset: no OA left at all', !(await bots.botsFor(A)).length && !(await bots.botsFor(B)).length);
     const [[cl]] = await pool.query(`SELECT enabled, watch_json FROM company_line WHERE company_id = ?`, [A]);
     check('reset: company settings stay', cl && cl.enabled !== undefined);
   }
