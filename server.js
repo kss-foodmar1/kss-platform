@@ -138,8 +138,8 @@ app.get('/health', (req, res) => res.json({ ok: true }));
 const V2_HTML = (() => {
   const raw = fs.readFileSync(path.join(__dirname, 'public', 'v2.html'), 'utf8');
   let v = ASSET_VERSION;
-  try { v = Math.floor(Math.max(...['v2.js', 'v2.css', 'v2.html', 'v2-settings.js'].map((f) => fs.statSync(path.join(__dirname, 'public', f)).mtimeMs))).toString(36); } catch { /* per-boot version */ }
-  return raw.replace(/(src|href)="\/(v2\.js|v2\.css|v2-settings\.js)"/g, `$1="/$2?v=${v}"`);
+  try { v = Math.floor(Math.max(...['v2.js', 'v2.css', 'v2.html', 'v2-settings.js', 'i18n-en-v2.js'].map((f) => fs.statSync(path.join(__dirname, 'public', f)).mtimeMs))).toString(36); } catch { /* per-boot version */ }
+  return raw.replace(/(src|href)="\/(v2\.js|v2\.css|v2-settings\.js|i18n-en-v2\.js|i18n-en\.js|i18n\.js)"/g, `$1="/$2?v=${v}"`);
 })();
 app.get(['/v2', '/v2/*'], (req, res) => {
   res.set('Cache-Control', 'no-cache, must-revalidate');

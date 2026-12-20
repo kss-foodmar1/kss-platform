@@ -7,8 +7,8 @@
   // ---------- helpers ----------
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const NF0 = new Intl.NumberFormat('th-TH', { maximumFractionDigits: 0 });
-  const NF2 = new Intl.NumberFormat('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const NF0 = new Intl.NumberFormat((window.I18N ? I18N.locale() : 'th-TH'), { maximumFractionDigits: 0 });
+  const NF2 = new Intl.NumberFormat((window.I18N ? I18N.locale() : 'th-TH'), { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const fmt = (v, unit) => {
     const n = Number(v) || 0;
     if (unit === 'pct') return NF2.format(n) + '%';
@@ -228,15 +228,62 @@
     load().catch((e) => errorBox($('#modal-body'), e, () => openDrill(reportId, ch, label, shown)));
   }
   let lastFocus = null;
+  // ---------- browser Back (Sukit 2026-12-20) ----------
+  // Every page change is its own history entry, and so is an open popup or the
+  // chart drawer: Back closes the popup first, then goes to the previous page.
+  const overlays = [];
+  let backResolve = null;
+  let backDone = Promise.resolve();
+  let guard = null; // returns true when the page has unsaved changes
+  let lastUrl = location.pathname + location.search;
+  function pushOverlay(kind) {
+    if (overlays[overlays.length - 1] === kind) return;
+    overlays.push(kind);
+    history.pushState({ overlay: kind }, '');
+  }
+  function popOverlay(kind) {
+    const i = overlays.lastIndexOf(kind);
+    if (i < 0) return;
+    if (i === overlays.length - 1) {
+      overlays.pop();
+      backDone = new Promise((r) => { backResolve = r; });
+      history.back();
+    } else overlays.splice(i, 1);
+  }
+  const dropOverlay = (kind) => { const i = overlays.lastIndexOf(kind); if (i >= 0) overlays.splice(i, 1); };
+  const UNSAVED = 'ยังไม่ได้บันทึกการเปลี่ยนแปลง ออกจากหน้านี้เลยไหม';
+  async function go(url) {
+    await backDone;
+    if (guard && guard()) return confirmBox(UNSAVED, () => { guard = null; return go(url); });
+    if (url !== location.pathname + location.search) history.pushState(null, '', url);
+    await route();
+  }
+  function onPop() {
+    if (backResolve) { const r = backResolve; backResolve = null; r(); return; }
+    if (overlays.length) {
+      const k = overlays.pop();
+      if (k === 'modal') hideModal(); else hideDrawer();
+      return;
+    }
+    if (guard && guard()) {
+      const here = lastUrl;
+      history.pushState(null, '', here);
+      confirmBox(UNSAVED, async () => { guard = null; await backDone; history.back(); });
+      return;
+    }
+    route();
+  }
   function openModal(title, html) {
-    lastFocus = document.activeElement;
+    if ($('#modal').hidden) lastFocus = document.activeElement;
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = html;
     $('#modal').hidden = false;
     $('#app').inert = true;
     $('#modal-close').focus();
+    pushOverlay('modal');
   }
-  function closeModal() { $('#modal').hidden = true; $('#app').inert = false; if (lastFocus && document.contains(lastFocus)) lastFocus.focus(); }
+  function closeModal() { hideModal(); popOverlay('modal'); }
+  function hideModal() { $('#modal').hidden = true; $('#app').inert = false; if (lastFocus && document.contains(lastFocus)) lastFocus.focus(); }
   // Tab stays inside the popup while it is open.
   $('#modal').addEventListener('keydown', (e) => {
     if (e.key !== 'Tab') return;
@@ -280,7 +327,7 @@
   function freshness(rep) {
     if (!rep.synced_at && !(rep.data && rep.data.to)) return '';
     const s = rep.synced_at ? new Date(rep.synced_at) : null;
-    const when = s ? s.toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
+    const when = s ? s.toLocaleString((window.I18N ? I18N.locale() : 'th-TH'), { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '';
     return `ข้อมูลถึง ${rep.data && rep.data.to ? dayLabel(rep.data.to) : '-'}${when ? ' · ดึงจาก FMH ล่าสุด ' + when : ''}`;
   }
 
@@ -302,7 +349,7 @@
       <div class="pagehead"><div><a href="/v2/reports" data-link>← รายงานทั้งหมด</a><h1>${esc(meta.title)}</h1><p class="muted">${esc(meta.desc)}</p></div><p class="muted" id="fresh"></p></div>
       ${id === 'value-flow' ? '' : `<div class="tabs" role="tablist"><button role="tab" aria-selected="${tab === 'insights'}" data-tab="insights">ข้อมูลเชิงลึก</button><button role="tab" aria-selected="${tab === 'table'}" data-tab="table">ตาราง</button></div>`}
       <div id="rbody"><p class="muted">กำลังโหลด…</p></div>`;
-    main().querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { history.pushState(null, '', `/v2/reports/${id}${b.dataset.tab === 'table' ? '?tab=table' : ''}`); route(); }));
+    main().querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => go(`/v2/reports/${id}${b.dataset.tab === 'table' ? '?tab=table' : ''}`)));
     if (tab === 'table' && id !== 'value-flow') return reportTable(id);
     const load = async () => {
       destroyCharts();
@@ -420,16 +467,16 @@
         ${state.canEdit ? `<div class="edit-bar">${editing ? '<button id="d-add" class="btn primary small">+ เพิ่มรายงาน</button><button id="d-rename" class="btn small">เปลี่ยนชื่อ</button><button id="d-del" class="btn small danger">ลบแดชบอร์ด</button><button id="d-done" class="btn small">เสร็จ</button>' : '<button id="d-edit" class="btn small">จัดการแดชบอร์ด</button>'}</div>` : ''}
       </div>
       <div id="dgrid" class="grid"></div>`;
-    main().querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => { history.pushState(null, '', '/v2/dashboards/' + b.dataset.d); route(); }));
+    main().querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => go('/v2/dashboards/' + b.dataset.d)));
     const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
     on('#d-edit', () => { editing = true; pageDashboards(cur.id); });
     on('#d-done', () => { editing = false; pageDashboards(cur.id); });
-    on('#d-new', async () => { const n = await api('/api/v2/dashboards', { method: 'POST', body: { name: 'แดชบอร์ดใหม่', items: [] } }); editing = true; history.pushState(null, '', '/v2/dashboards/' + n.id); route(); });
+    on('#d-new', async () => { const n = await api('/api/v2/dashboards', { method: 'POST', body: { name: 'แดชบอร์ดใหม่', items: [] } }); editing = true; go('/v2/dashboards/' + n.id); });
     on('#d-rename', () => renameDash(cur));
-    on('#d-del', () => confirmBox(`ลบแดชบอร์ด "${cur.name}"? รายงานไม่ถูกลบ`, async () => { await api('/api/v2/dashboards/' + cur.id, { method: 'DELETE' }); editing = false; history.pushState(null, '', '/v2/dashboards'); route(); }));
+    on('#d-del', () => confirmBox(`ลบแดชบอร์ด "${cur.name}"? รายงานไม่ถูกลบ`, async () => { await api('/api/v2/dashboards/' + cur.id, { method: 'DELETE' }); editing = false; go('/v2/dashboards'); }));
     state.curDash = cur;
     on('#d-add', () => (drawerOpen() ? closeDrawer() : openDrawer(cur)));
-    if (!editing && drawerOpen()) closeDrawer();
+    if (!editing && drawerOpen()) hideDrawer();
     await renderDashGrid(cur);
     if (editing && !cur.items.length && !drawerOpen()) openDrawer(cur);
   }
@@ -544,12 +591,16 @@
   const previewCache = new Map();
   let drawerState = { q: '', cat: 'all', view: store.get('drawer_view', 'list') };
   function openDrawer(cur) {
+    if ($('#drawer').hidden) pushOverlay('drawer');
     $('#drawer').hidden = false;
     document.body.classList.add('with-drawer');
     refreshDrawer(cur);
     $('#dr-q').focus();
   }
-  function closeDrawer() {
+  function closeDrawer() { hideDrawer(); popOverlay('drawer'); }
+  // Page code that leaves the drawer behind (not the person) only hides it.
+  function hideDrawer() {
+    dropOverlay('drawer');
     $('#drawer').hidden = true;
     document.body.classList.remove('with-drawer');
     const b = $('#d-add'); if (b) b.focus();
@@ -634,28 +685,31 @@
     $('#cf-yes').addEventListener('click', async () => { closeModal(); await fn(); });
   }
   // ---------- settings (public/v2-settings.js) ----------
-  async function pageSettings(section) {
+  async function pageSettings(section, sub) {
     setNav('settings');
     destroyCharts();
-    if (drawerOpen()) closeDrawer();
+    if (drawerOpen()) hideDrawer();
     $('.filters').hidden = true;
     await window.V2Settings.render(main(), {
       companyId: state.companyId, companyName: state.companyName || state.user.company_name, userId: state.user.id,
       isKss: state.user.role === 'kss_superadmin', isAdmin: state.user.role === 'kss_superadmin' || state.user.role === 'company_admin',
-      openModal, closeModal, errorBox, confirmBox,
-    }, section);
+      openModal, closeModal, errorBox, confirmBox, go, setGuard: (fn) => { guard = fn; },
+    }, section, sub);
   }
 
   // ---------- router ----------
   async function route() {
     const p = location.pathname.replace(/\/+$/, '');
+    lastUrl = location.pathname + location.search;
+    guard = null;
+    if (!$('#modal').hidden) { dropOverlay('modal'); hideModal(); }
     $('.filters').hidden = false;
     try {
       let m;
       if ((m = p.match(/^\/v2\/reports\/([\w-]+)$/))) await pageReport(m[1]);
       else if (p === '/v2/reports') await pageReports();
       else if ((m = p.match(/^\/v2\/dashboards\/(\d+)$/))) await pageDashboards(m[1]);
-      else if ((m = p.match(/^\/v2\/settings(?:\/([\w-]+))?$/))) await pageSettings(m[1]);
+      else if ((m = p.match(/^\/v2\/settings(?:\/([\w-]+))?(?:\/(\d+))?$/))) await pageSettings(m[1], m[2]);
       else await pageDashboards(null);
     } catch (e) {
       errorBox(main(), e, route);
@@ -665,11 +719,9 @@
     const a = e.target.closest('a[data-link], .nav a[data-nav]');
     if (!a || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
-    history.pushState(null, '', a.getAttribute('href'));
-    route();
-    main().focus();
+    go(a.getAttribute('href')).then(() => main().focus());
   });
-  window.addEventListener('popstate', route);
+  window.addEventListener('popstate', onPop);
 
   // ---------- boot ----------
   function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#login-email').focus(); }
@@ -686,6 +738,17 @@
   });
   $('#logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/v2'; });
   $('#modal-close').addEventListener('click', closeModal);
+  (function langButton() {
+    const b = $('#lang-btn'); if (!b || !window.I18N) return;
+    b.textContent = I18N.lang === 'en' ? 'ไทย' : 'EN';
+    b.title = I18N.lang === 'en' ? 'เปลี่ยนเป็นภาษาไทย' : 'Switch to English';
+    b.setAttribute('aria-label', b.title);
+    b.addEventListener('click', async () => {
+      const next = I18N.lang === 'en' ? 'th' : 'en';
+      try { await fetch('/api/auth/language', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: next }) }); } catch { /* still switch here */ }
+      I18N.adopt(next);
+    });
+  })();
   wireDrawer();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
@@ -702,6 +765,8 @@
     const res = await fetch('/api/auth/me', { credentials: 'same-origin' });
     if (!res.ok) return showLogin();
     state.user = (await res.json()).user;
+    // Interface language is per user, the same setting as the old dashboard.
+    if (window.I18N && (state.user.language || 'th') !== I18N.lang) return I18N.adopt(state.user.language);
     $('#login').hidden = true; $('#app').hidden = false;
     $('#who-name').textContent = `${state.user.display_name || state.user.email}${state.user.company_name ? ' · ' + state.user.company_name : ''}`;
     if (state.user.role === 'kss_superadmin') {

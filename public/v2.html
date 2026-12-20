@@ -9,6 +9,9 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/v2.css">
+<script src="/i18n-en.js"></script>
+<script src="/i18n-en-v2.js"></script>
+<script src="/i18n.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -38,6 +41,7 @@
     <div class="who">
       <select id="company-pick" aria-label="เลือกบริษัท" hidden></select>
       <span id="who-name" class="muted"></span>
+      <button id="lang-btn" class="btn ghost small" type="button" data-no-i18n></button>
       <button id="logout" class="btn ghost small" type="button">ออกจากระบบ</button>
     </div>
   </header>

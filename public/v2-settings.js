@@ -7,11 +7,14 @@
   'use strict';
   const $ = (s, el = document) => el.querySelector(s);
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const baht = (n) => '฿' + Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 0 });
-  const thDate = (iso) => (iso ? new Date(String(iso).slice(0, 10) + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }) : '–');
-  const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '–');
+  const baht = (n) => '฿' + Number(n || 0).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'), { maximumFractionDigits: 0 });
+  const thDate = (iso) => (iso ? new Date(String(iso).slice(0, 10) + 'T00:00:00').toLocaleDateString((window.I18N ? I18N.locale() : 'th-TH'), { day: 'numeric', month: 'short', year: 'numeric' }) : '–');
+  const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'), { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '–');
   const POS_STATUS = { matched: 'จับคู่แล้ว', unmatched: 'ยังไม่จับคู่', ignored: 'ไม่คิดต้นทุน' };
   let ctx = null;
+  let flashNext = '';      // message to show after navigating back to a list
+  let menuDocWired = false; // the page-wide click that closes ⋯ menus is added once
+  let closeMenusNow = null;
   // The current app's api(): body is already a JSON string.
   async function api(url, opts = {}) {
     const u = new URL(url, location.origin);
@@ -78,7 +81,7 @@
     o.menus.forEach((m) => (counts[m.status] = (counts[m.status] || 0) + 1));
     if (view.filter === 'unmatched' && !counts.unmatched) view.filter = 'all';
     const shown = o.menus.filter((m) => view.filter === 'all' || m.status === view.filter);
-    const recipeOptions = o.fmh_menus.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} (฿${Number(m.cost).toLocaleString('th-TH', { maximumFractionDigits: 2 })})</option>`).join('');
+    const recipeOptions = o.fmh_menus.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} (฿${Number(m.cost).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'), { maximumFractionDigits: 2 })})</option>`).join('');
   
     container.innerHTML = `
       <p class="helper-text" style="margin-top:0;">สำหรับร้านที่ POS ไม่มี API (เช่น Foodstory): export ไฟล์ยอดขายรายบิลแบบละเอียดเป็น CSV แล้วอัปโหลดที่นี่ ระบบจับคู่ชื่อเมนูกับสูตรใน FMH เพื่อคิดต้นทุนและกำไรขั้นต้น ไฟล์ถูกอ่านในเครื่องของคุณ ส่งขึ้นระบบเฉพาะยอดรวมรายวันต่อเมนู — ชื่อลูกค้าและเบอร์โทรไม่ถูกส่ง</p>
@@ -151,7 +154,7 @@
                .map(
                  (m) => `<tr data-name="${esc(m.pos_menu_name)}" class="pos-${m.status}">
                    <td>${esc(m.pos_menu_name)}${m.pos_category ? `<br><span class="muted">${esc(m.pos_category)}</span>` : ''}</td>
-                   <td class="num">${baht(m.net_sales)}<br><span class="muted">${Number(m.qty).toLocaleString('th-TH')} จาน</span></td>
+                   <td class="num">${baht(m.net_sales)}<br><span class="muted">${Number(m.qty).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} จาน</span></td>
                    <td>${
                      m.status === 'ignored'
                        ? '<span class="muted">ไม่ใช่อาหาร — ไม่คิดต้นทุน</span>'
@@ -159,7 +162,7 @@
                           ${m.status === 'matched' && m.via === 'name' ? '<span class="muted pos-via">ชื่อตรงกัน</span>' : ''}
                           ${m.status === 'unmatched' && m.suggestion ? `<button type="button" class="btn small ghost pos-suggest" data-s="${esc(m.suggestion)}">ใช้ "${esc(m.suggestion)}"?</button>` : ''}`
                    }</td>
-                   <td class="num">${m.unit_cost == null ? '–' : '฿' + Number(m.unit_cost).toLocaleString('th-TH', { maximumFractionDigits: 2 })}</td>
+                   <td class="num">${m.unit_cost == null ? '–' : '฿' + Number(m.unit_cost).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'), { maximumFractionDigits: 2 })}</td>
                    <td>${
                      m.status === 'ignored' || (m.via === 'manual' && m.status !== 'unmatched')
                        ? '<button type="button" class="btn small ghost pos-reset">ยกเลิก</button>'
@@ -203,25 +206,29 @@
     );
     container.querySelectorAll('.pos-del').forEach((b) =>
       b.addEventListener('click', async () => {
-        if (!confirm('ลบไฟล์นี้? ยอดขายของวันที่อยู่ในไฟล์นี้จะหายจาก dashboard')) return;
-        try {
-          await api(`/api/pos/companies/${companyId}/uploads/${b.closest('tr').dataset.id}`, { method: 'DELETE' });
-          renderPosPanel(container, companyId, view);
-        } catch (err) {
-          msg(`<div class="error-msg">${esc(err.message)}</div>`);
-        }
+        const u = o.uploads.find((x) => String(x.id) === b.closest('tr').dataset.id) || {};
+        // Say exactly what disappears: dates, branches and money (reviewer, Sukit 2026-12-20).
+        ctx.confirmBox(`ลบไฟล์ "${u.filename || ''}"? ยอดขาย ${thDate(u.date_from)} – ${thDate(u.date_to)} ยอดสุทธิ ${baht(u.net_sales)}${u.branches ? ` ของสาขา ${u.branches}` : ''} จะหายจากแดชบอร์ด ถ้าต้องใช้อีกต้องอัปโหลดใหม่`, async () => {
+          try {
+            await api(`/api/pos/companies/${companyId}/uploads/${u.id}`, { method: 'DELETE' });
+            renderPosPanel(container, companyId, view);
+          } catch (err) {
+            msg(`<div class="error-msg">${esc(err.message)}</div>`);
+          }
+        });
       })
     );
   
     container.querySelectorAll('.pos-del-profile').forEach((b) =>
       b.addEventListener('click', async () => {
-        if (!confirm('ลบรูปแบบไฟล์นี้? ไฟล์ที่อัปโหลดไปแล้วไม่หาย แต่ครั้งหน้าต้องจับคู่คอลัมน์ใหม่')) return;
-        try {
-          await api(`/api/pos/companies/${companyId}/profiles/${b.closest('tr').dataset.pid}`, { method: 'DELETE' });
-          renderPosPanel(container, companyId, view);
-        } catch (err) {
-          msg(`<div class="error-msg">${esc(err.message)}</div>`);
-        }
+        ctx.confirmBox('ลบรูปแบบไฟล์นี้? ไฟล์ที่อัปโหลดไปแล้วไม่หาย แต่ครั้งหน้าต้องจับคู่คอลัมน์ใหม่', async () => {
+          try {
+            await api(`/api/pos/companies/${companyId}/profiles/${b.closest('tr').dataset.pid}`, { method: 'DELETE' });
+            renderPosPanel(container, companyId, view);
+          } catch (err) {
+            msg(`<div class="error-msg">${esc(err.message)}</div>`);
+          }
+        });
       })
     );
   
@@ -251,7 +258,7 @@
           container,
           companyId,
           { filter: 'unmatched' },
-          `<div class="ok-msg">อัปโหลดแล้ว: ${esc(r.pos_name)} · ${esc(thDate(r.date_from))} – ${esc(thDate(r.date_to))} · ${st.lines.toLocaleString('th-TH')} รายการ · ${st.branches.map(esc).join(', ')} · ยอดสุทธิ ${baht(r.net_sales)}${r.replaced ? ' · แทนที่ข้อมูลเดิมของวันเดียวกันแล้ว' : ''}${st.skipped ? ` · ข้าม ${st.skipped} แถวที่ไม่ใช่รายการขาย` : ''}${saveAs ? ' · บันทึกรูปแบบไฟล์แล้ว ครั้งหน้าไม่ต้องจับคู่คอลัมน์อีก' : ''}</div>`
+          `<div class="ok-msg">อัปโหลดแล้ว: ${esc(r.pos_name)} · ${esc(thDate(r.date_from))} – ${esc(thDate(r.date_to))} · ${st.lines.toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} รายการ · ${st.branches.map(esc).join(', ')} · ยอดสุทธิ ${baht(r.net_sales)}${r.replaced ? ' · แทนที่ข้อมูลเดิมของวันเดียวกันแล้ว' : ''}${st.skipped ? ` · ข้าม ${st.skipped} แถวที่ไม่ใช่รายการขาย` : ''}${saveAs ? ' · บันทึกรูปแบบไฟล์แล้ว ครั้งหน้าไม่ต้องจับคู่คอลัมน์อีก' : ''}</div>`
         );
       } catch (err) {
         step.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`;
@@ -261,10 +268,10 @@
     const previewTable = (parsed) => `
       <div class="table-scroll"><table class="mini-table"><thead><tr><th>วันที่</th><th>สาขา</th><th>เมนู</th><th class="num">จำนวน</th><th class="num">ยอดสุทธิ</th></tr></thead><tbody>${parsed.rows
         .slice(0, 5)
-        .map((r) => `<tr><td>${esc(thDate(r.sale_date))}</td><td>${esc(r.branch)}</td><td>${esc(r.menu_name)}</td><td class="num">${Number(r.qty).toLocaleString('th-TH')}</td><td class="num">${baht(r.net_sales)}</td></tr>`)
+        .map((r) => `<tr><td>${esc(thDate(r.sale_date))}</td><td>${esc(r.branch)}</td><td>${esc(r.menu_name)}</td><td class="num">${Number(r.qty).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))}</td><td class="num">${baht(r.net_sales)}</td></tr>`)
         .join('')}</tbody></table></div>`;
     const statsLine = (st) =>
-      `${st.lines.toLocaleString('th-TH')} รายการ · ${st.menus} เมนู · ${st.branches.length} สาขา · ${esc(thDate(st.date_from))} – ${esc(thDate(st.date_to))} · ยอดสุทธิ ${baht(st.net_sales)}`;
+      `${st.lines.toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} รายการ · ${st.menus} เมนู · ${st.branches.length} สาขา · ${esc(thDate(st.date_from))} – ${esc(thDate(st.date_to))} · ยอดสุทธิ ${baht(st.net_sales)}`;
   
     // A layout the file matches: show what was read and confirm.
     function showConfirm(profile) {
@@ -303,7 +310,7 @@
       step.innerHTML = `
         <div class="pos-card">
           ${problem ? `<div class="warn-msg">${esc(problem)}</div>` : ''}
-          <p><strong>จับคู่คอลัมน์ของไฟล์</strong> · ${info.row_count.toLocaleString('th-TH')} แถว · ${header.length} คอลัมน์</p>
+          <p><strong>จับคู่คอลัมน์ของไฟล์</strong> · ${info.row_count.toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} แถว · ${header.length} คอลัมน์</p>
           <p class="helper-text" style="margin-top:0;">บอกระบบว่าคอลัมน์ไหนในไฟล์คือข้อมูลอะไร ช่องที่มี * ต้องเลือก ระบบจะจำรูปแบบนี้ไว้ ไฟล์ต่อไปจาก POS เดียวกันอัปโหลดได้ทันที</p>
           <div class="grid-2 pos-map-form">
             <div class="field"><label>ชื่อ POS *</label><input name="pos_name" maxlength="100" placeholder="เช่น Ocha, Loyverse, Wongnai POS" value="${esc(isSaved ? start.name : '')}"></div>
@@ -399,8 +406,9 @@
     { id: 'users', label: 'ผู้ใช้', admin: true },
     { id: 'company', label: 'ข้อมูลบริษัท', admin: false },
   ];
-  async function render(main, c, section) {
+  async function render(main, c, section, sub) {
     ctx = c;
+    ctx.setGuard(null);
     const allowed = SECTIONS.filter((s) => !s.admin || c.isAdmin);
     const cur = allowed.find((s) => s.id === section) || allowed[0];
     main.innerHTML = `
@@ -412,7 +420,7 @@
     const body = $('#sbody', main);
     body.onclick = null;
     try {
-      if (cur.id === 'line') await renderLine(body);
+      if (cur.id === 'line') await renderLine(body, '', cur.id === section ? sub : null);
       else if (cur.id === 'pos') await renderPos(body);
       else if (cur.id === 'users') await renderUsers(body);
       else await renderCompany(body);
@@ -420,8 +428,14 @@
   }
 
   // ---------- LINE: layer 1 = groups, layer 2 = which cards a group gets ----------
-  async function renderLine(body, flash = '') {
+  async function renderLine(body, flash = '', groupId = null) {
+    if (!flash && flashNext) { flash = flashNext; flashNext = ''; }
     const v = await api(`/api/line/companies/${ctx.companyId}`);
+    if (groupId) {
+      const g = (v.groups || []).find((x) => String(x.id) === String(groupId));
+      if (g) return cardsPage(body, v, g);
+      flash = 'ไม่พบกลุ่มนี้แล้ว';
+    }
     const bot = (v.bots || []).find((b) => b.kind !== 'central') || (v.bots || [])[0];
     const ready = !!(bot && bot.ready);
     body.innerHTML = `
@@ -433,7 +447,7 @@
         <li class="ln-row" data-g="${g.id}">
           <span class="ln-icon" aria-hidden="true">LINE</span>
           <div class="ln-main"><strong>${esc(g.label || 'กลุ่ม')}</strong>
-            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${g.watchers ? ` · การ์ด ${g.watchers.length} ใบ` : ' · ทุกการ์ด'}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
+            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${!g.watchers ? ' · ทุกการ์ด' : g.watchers.length ? ` · การ์ด ${g.watchers.length} ใบ` : ' · ยังไม่ได้เลือกการ์ด'}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
           <div class="menu-wrap"><button type="button" class="btn ghost small ln-more" aria-haspopup="menu" aria-expanded="false" aria-label="ตัวเลือกของกลุ่ม ${esc(g.label || '')}">⋯</button>
             <div class="menu" role="menu" hidden>
               <button role="menuitem" data-act="cards">ตั้งค่าการ์ดที่ส่ง</button>
@@ -450,15 +464,29 @@
       m.hidden = !open; b.setAttribute('aria-expanded', String(open));
       if (open) m.querySelector('button').focus();
     }));
-    document.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap')) body.querySelectorAll('.menu').forEach((x) => { x.hidden = true; }); });
-    body.querySelectorAll('.menu').forEach((m) => m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { m.hidden = true; m.previousElementSibling.focus(); } }));
+    const closeMenus = () => body.querySelectorAll('.menu').forEach((x) => { x.hidden = true; x.previousElementSibling.setAttribute('aria-expanded', 'false'); });
+    closeMenusNow = closeMenus;
+    if (!menuDocWired) { menuDocWired = true; document.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap') && closeMenusNow) closeMenusNow(); }); }
+    body.querySelectorAll('.menu').forEach((m) => {
+      const items = () => [...m.querySelectorAll('[role="menuitem"]')];
+      m.addEventListener('keydown', (e) => {
+        const list = items(); const i = list.indexOf(document.activeElement);
+        if (e.key === 'Escape') { closeMenus(); m.previousElementSibling.focus(); }
+        else if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+        else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); list[0].focus(); }
+        else if (e.key === 'End') { e.preventDefault(); list[list.length - 1].focus(); }
+      });
+      // Tab out of the menu closes it.
+      m.closest('.menu-wrap').addEventListener('focusout', (e) => { if (!m.closest('.menu-wrap').contains(e.relatedTarget)) closeMenus(); });
+    });
     // One handler per render (onclick replaces the last one), so menu actions keep working after other clicks.
     body.onclick = async (e) => {
       const a = e.target.closest('[data-act]'); if (!a) return;
       const g = (v.groups || []).find((x) => String(x.id) === a.closest('[data-g]').dataset.g);
       const base = `/api/line/companies/${ctx.companyId}/groups/${g.id}`;
       try {
-        if (a.dataset.act === 'cards') return cardsPage(body, v, g);
+        if (a.dataset.act === 'cards') return ctx.go(`/v2/settings/line/${g.id}`);
         if (a.dataset.act === 'test') { await api(base + '/test', { method: 'POST' }); return renderLine(body, `ส่งข้อความทดสอบเข้า "${g.label}" แล้ว`); }
         if (a.dataset.act === 'pause') { await api(base, { method: 'PUT', body: J({ enabled: !g.enabled }) }); return renderLine(body, g.enabled ? `หยุดส่งเข้า "${g.label}" ชั่วคราวแล้ว` : `เปิดส่งเข้า "${g.label}" แล้ว`); }
         if (a.dataset.act === 'remove') {
@@ -490,7 +518,7 @@
       const msg = $('#ac-msg');
       try {
         const st = await api(`/api/line/companies/${ctx.companyId}/codes/${encodeURIComponent(code.code)}`);
-        if (st.status === 'bound') { msg.textContent = `เชื่อมแล้ว${st.group && st.group.label ? `: ${st.group.label}` : ''}`; setTimeout(() => { ctx.closeModal(); renderLine(body, 'เพิ่มกลุ่มแล้ว ตั้งค่าว่าจะส่งการ์ดไหนได้ที่ปุ่ม ⋯'); }, 900); }
+        if (st.status === 'bound') { msg.textContent = `เชื่อมแล้ว${st.group && st.group.label ? `: ${st.group.label}` : ''}`; setTimeout(() => { ctx.closeModal(); if (st.group && st.group.id) ctx.go(`/v2/settings/line/${st.group.id}`); else renderLine(body, 'เพิ่มกลุ่มแล้ว เลือกการ์ดที่จะส่งได้ที่ปุ่ม ⋯ (ยังไม่ส่งการ์ดใดจนกว่าจะเลือก)'); }, 900); }
         else if (st.status === 'expired' || st.status === 'gone') msg.textContent = 'รหัสหมดอายุ ปิดหน้าต่างแล้วกด + เพิ่มกลุ่ม อีกครั้ง';
         else msg.textContent = 'ยังไม่เชื่อม ตรวจว่าบอทอยู่ในกลุ่ม และพิมพ์ข้อความตรงทุกตัว แล้วกดเช็กอีกครั้ง';
       } catch (e) { msg.textContent = 'เช็กไม่สำเร็จ ลองใหม่'; }
@@ -502,17 +530,19 @@
     const all = (v.watchers || []);
     const on = new Set(g.watchers || all.map((w) => w.key));
     const start = new Set(on);
+    const fresh = Array.isArray(g.watchers) && !g.watchers.length;
+    ctx.setGuard(() => all.some((w) => on.has(w.key) !== start.has(w.key)));
     const draw = () => {
       const changed = all.filter((w) => on.has(w.key) !== start.has(w.key)).length;
       body.innerHTML = `
         <p><button type="button" class="linkbtn" id="cd-back">← กลุ่ม LINE</button></p>
-        <div class="sec-head"><div><h2>การ์ดที่ส่งเข้า "${esc(g.label || 'กลุ่ม')}"</h2><p class="muted">เปิดเฉพาะการ์ดที่คนในกลุ่มนี้ต้องลงมือทำ</p></div>
+        <div class="sec-head"><div><h2>การ์ดที่ส่งเข้า "${esc(g.label || 'กลุ่ม')}"</h2><p class="muted">เปิดเฉพาะการ์ดที่คนในกลุ่มนี้ต้องลงมือทำ</p>${fresh ? '<p class="banner info">กลุ่มนี้ยังไม่ได้เลือกการ์ด ระบบจะยังไม่ส่งการ์ดใดเข้ากลุ่มจนกว่าจะเปิดอย่างน้อยหนึ่งใบแล้วกดบันทึก</p>' : ''}</div>
           <button type="button" class="btn primary" id="cd-save" ${changed ? '' : 'disabled'}>บันทึก${changed ? ` (${changed})` : ''}</button></div>
         <ul class="cards-list">${all.map((w) => `
           <li class="cd-row"><div><strong>${esc(w.name)}</strong><p class="muted">${esc((w.about && w.about.sees) || '')}</p>${w.about && w.about.who ? `<p class="muted">เหมาะกับ: ${esc(w.about.who)}</p>` : ''}</div>
-            <label class="switch"><input type="checkbox" role="switch" data-k="${esc(w.key)}" ${on.has(w.key) ? 'checked' : ''} aria-label="ส่ง ${esc(w.name)}"><span>${on.has(w.key) ? 'เปิด' : 'ปิด'}</span></label></li>`).join('')}</ul>`;
-      $('#cd-back', body).addEventListener('click', () => { if (!changed) return renderLine(body); ctx.confirmBox('ยังไม่ได้บันทึกการเปลี่ยนแปลง ออกจากหน้านี้เลยไหม', () => renderLine(body)); });
-      body.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { if (x.checked) on.add(x.dataset.k); else on.delete(x.dataset.k); draw(); body.querySelector(`[data-k="${x.dataset.k}"]`).focus(); }));
+            <label class="switch"><input type="checkbox" role="switch" data-k="${esc(w.key)}" ${on.has(w.key) ? 'checked' : ''} aria-label="ส่ง ${esc(w.name)}"><span>${on.has(w.key) ? 'ส่ง' : 'ไม่ส่ง'}</span></label></li>`).join('')}</ul>`;
+      $('#cd-back', body).addEventListener('click', () => ctx.go('/v2/settings/line'));
+      body.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { if (x.checked) on.add(x.dataset.k); else on.delete(x.dataset.k); draw(); body.querySelector(`[data-k="${CSS.escape(x.dataset.k)}"]`).focus(); }));
       $('#cd-save', body).addEventListener('click', async () => {
         try {
           const keys = all.map((w) => w.key).filter((k) => on.has(k));
@@ -520,7 +550,9 @@
           // A card a group wants must be on for LINE company-wide, or it never goes out.
           const watch = {}; keys.forEach((k) => { watch[k] = { line: true }; });
           if (keys.length) await api(`/api/line/companies/${ctx.companyId}`, { method: 'PUT', body: J({ watch }) });
-          renderLine(body, `บันทึกการ์ดของ "${g.label}" แล้ว`);
+          ctx.setGuard(null);
+          flashNext = keys.length ? `บันทึกการ์ดของ "${g.label}" แล้ว` : `บันทึกแล้ว "${g.label}" จะไม่ได้รับการ์ดใด`;
+          ctx.go('/v2/settings/line');
         } catch (e) { ctx.errorBox(body, e, draw); }
       });
     };
@@ -607,8 +639,9 @@
         <div><dt>รหัสบริษัท</dt><dd>${esc(c.code || '–')}</dd></div>
         <div><dt>การเชื่อม Food Market Hub</dt><dd>${c.data_source === 'demo' ? 'ใช้ข้อมูลตัวอย่าง' : c.fmh_connected ? 'เชื่อมแล้ว' : 'ยังไม่เชื่อม'}</dd></div>
         <div><dt>ดึงข้อมูลจาก FMH ล่าสุด</dt><dd>${esc(fmtDateTime(c.last_sync))}</dd></div>
+        <div><dt>ยอดขาย POS มีถึงวันที่</dt><dd>${c.pos_through ? esc(thDate(c.pos_through)) + ` <span class="muted">(${c.pos_files} ไฟล์)</span>` : 'ยังไม่มีไฟล์ยอดขาย'}</dd></div>
         <div><dt>ดึงข้อมูลอัตโนมัติ</dt><dd>${esc({ all: 'ทุกคืน ตี 1', light: 'ทุกคืน (รายงานใหญ่สัปดาห์ละครั้ง)', off: 'ปิดอยู่' }[c.auto_sync_mode] || '–')}</dd></div>
-        <div><dt>โควตา FMH เดือนนี้</dt><dd>${q ? `ใช้ ${Number(q.used).toLocaleString('th-TH')} จาก ${Number(q.limit).toLocaleString('th-TH')} แถว (เหลือ ${Number(q.remaining).toLocaleString('th-TH')})` : '–'}</dd></div>
+        <div><dt>โควตา FMH เดือนนี้</dt><dd>${q ? `ใช้ ${Number(q.used).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} จาก ${Number(q.limit).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} แถว (เหลือ ${Number(q.remaining).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))})` : '–'}</dd></div>
         <div><dt>LINE OA</dt><dd>${c.line_ready ? 'เชื่อมแล้ว' : 'ยังไม่เชื่อม'}</dd></div>
       </dl>`;
   }

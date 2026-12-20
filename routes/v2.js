@@ -61,9 +61,11 @@ router.get('/company', wrap(async (req, res) => {
   if (!c) return res.status(404).json({ error: 'ไม่พบบริษัทนี้' });
   const [[s]] = await pool.query(`SELECT MAX(synced_at) AS last FROM fmh_report_cache WHERE company_id = ?`, [cid]);
   const { quota } = await require('../lib/fmhCache').estimatePulls(cid, []).catch(() => ({ quota: null }));
+  // Last day POS sales cover, so people know how far cost-vs-sales figures go.
+  const [[pos]] = await pool.query(`SELECT MAX(sale_date) AS through, COUNT(DISTINCT upload_id) AS files FROM pos_sales_daily WHERE company_id = ?`, [cid]).catch(() => [[{}]]);
   let lineReady = false;
   try { const bots = await require('../lib/line').bots.botsFor(cid); lineReady = bots.some((b) => require('../lib/line').bots.usable(b)); } catch { /* unknown */ }
-  res.json({ name: c.name, code: c.company_code, data_source: c.data_source, auto_sync_mode: c.auto_sync_mode, fmh_connected: !!c.fmh, last_sync: s && s.last, quota, line_ready: lineReady });
+  res.json({ name: c.name, code: c.company_code, data_source: c.data_source, auto_sync_mode: c.auto_sync_mode, fmh_connected: !!c.fmh, last_sync: s && s.last, quota, line_ready: lineReady, pos_through: (pos && pos.through) || null, pos_files: (pos && pos.files) || 0 });
 }));
 
 // ---------- kitchen / internal lists (value flow, kitchen bars) ----------

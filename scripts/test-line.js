@@ -57,6 +57,10 @@ const mock = http.createServer((req, res) => {
   const gs1 = await groups.groupsOf(id);
   check('the code ties the group to the company and names it in the reply', gs1.length === 1 && gs1[0].group_id === 'Gexec1' && gs1[0].label === 'ผู้บริหาร' && sent[sent.length - 1].url === '/v2/bot/message/reply' && sent[sent.length - 1].auth === `Bearer ${TOKEN}` && /เชื่อมกลุ่มนี้กับ/.test(sent[sent.length - 1].body.messages[0].text));
   check('the code is single-use', (await groups.codesOf(id)).length === 0);
+  check('a new group starts with no cards chosen', Array.isArray(gs1[0].watchers) && gs1[0].watchers.length === 0);
+  // The rest of this test is about a group that gets every card.
+  await groups.updateGroup(id, gs1[0].id, { watchers: null });
+  check('watchers null = every card', (await groups.groupsOf(id))[0].watchers === null);
   const nb = sent.length;
   await post([{ type: 'message', source: G1, replyToken: 'rx', message: { type: 'text', text: 'hello' } }]);
   check('ordinary chat in the group is not answered', sent.length === nb);
