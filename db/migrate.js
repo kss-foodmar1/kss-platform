@@ -330,6 +330,11 @@ async function upgradeSupportKinds() {
     await pool.query(`ALTER TABLE support_requests MODIFY kind ENUM('data','connect','howto','billing','other','wish','feedback','bug','request') NOT NULL DEFAULT 'other'`);
     console.log('  support_requests: added kinds bug, request');
   }
+  // แจ้งทีมงาน round 2 (2026-12-20): urgent flag, one screenshot, customer reopen / confirm.
+  for (const [col, def] of [['urgent', 'BOOLEAN NOT NULL DEFAULT FALSE'], ['image_data', 'MEDIUMBLOB NULL'], ['image_type', 'VARCHAR(20) NULL'],
+    ['followup', 'VARCHAR(1000) NULL'], ['reopened', 'INT NOT NULL DEFAULT 0'], ['confirmed_at', 'TIMESTAMP NULL']]) {
+    if (!(await columnInfo('support_requests', col))) { await pool.query(`ALTER TABLE support_requests ADD COLUMN ${col} ${def}`); console.log(`  support_requests: added ${col}`); }
+  }
   // the bell lights up when KSS answers: a reply the customer has not opened yet
   if (!(await columnInfo('support_requests', 'reply_unseen'))) {
     await pool.query(`ALTER TABLE support_requests ADD COLUMN reply_unseen BOOLEAN NOT NULL DEFAULT FALSE`);

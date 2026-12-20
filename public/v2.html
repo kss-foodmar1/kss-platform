@@ -47,6 +47,7 @@
   <!-- Layout (Sukit 2026-12-20, like HubSpot): main sections in a rail on the left,
        settings / help / account at the top right. -->
   <nav class="rail" aria-label="เมนูหลัก">
+    <a href="/v2/dashboards" class="rail-logo" aria-label="KSS Dashboard หน้าแรก">KSS</a>
     <a href="/v2/dashboards" data-nav="dashboards"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg><span>แดชบอร์ด</span></a>
     <a href="/v2/reports" data-nav="reports"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span>รายงาน</span></a>
     <a href="/v2/admin" data-nav="admin" id="nav-admin" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4v5c0 5-3.5 8-8 9-4.5-1-8-4-8-9V7z"/></svg><span>ผู้ดูแล KSS</span></a>
@@ -55,12 +56,13 @@
     <div class="brand">KSS Dashboard <span>2.0</span></div>
     <div class="who">
       <select id="company-pick" aria-label="เลือกบริษัท" hidden></select>
-      <a href="/v2/support" data-nav="support" id="nav-support" class="iconbtn" title="แจ้งทีมงาน" aria-label="แจ้งทีมงาน" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.01"/></svg><span id="sup-badge" class="badge" hidden></span></a>
+      <a href="/v2/support" data-nav="support" id="nav-support" class="iconbtn labeled" title="แจ้งทีมงาน" hidden><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5V14M12 17.5v.01"/></svg><span class="iconlabel">แจ้งทีมงาน</span><span id="sup-badge" class="badge" hidden></span></a>
       <a href="/v2/settings" data-nav="settings" class="iconbtn" title="ตั้งค่า" aria-label="ตั้งค่า"><svg aria-hidden="true" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></a>
       <button id="lang-btn" class="btn ghost small" type="button" data-no-i18n></button>
       <div class="acct">
-        <button id="acct-btn" class="btn ghost small" type="button" aria-haspopup="menu" aria-expanded="false"><span id="who-name"></span> ▾</button>
+        <button id="acct-btn" class="btn ghost small" type="button" aria-haspopup="menu" aria-expanded="false"><span id="acct-initial" class="avatar" aria-hidden="true"></span><span id="who-name"></span> <span aria-hidden="true">▾</span></button>
         <div id="acct-menu" class="menu" role="menu" hidden>
+          <p id="acct-full" class="acct-full muted small"></p>
           <button id="pw-btn" type="button" role="menuitem">เปลี่ยนรหัสผ่าน</button>
           <button id="logout" type="button" role="menuitem">ออกจากระบบ</button>
         </div>

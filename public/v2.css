@@ -427,7 +427,7 @@ label.check { display: flex; gap: 6px; align-items: center; }
 
 /* ---- layout: left rail + top bar (Sukit 2026-12-20) ---- */
 #app { padding-left: 84px; }
-.rail { position: fixed; left: 0; top: 0; bottom: 0; width: 84px; display: flex; flex-direction: column; gap: 4px; padding: 64px 6px 12px; background: var(--fg); z-index: 20; }
+.rail { position: fixed; left: 0; top: 0; bottom: 0; width: 84px; display: flex; flex-direction: column; gap: 4px; padding: 10px 6px 12px; background: var(--fg); z-index: 20; }
 .rail a { display: grid; justify-items: center; gap: 4px; padding: 10px 4px; border-radius: 10px; color: var(--bg); opacity: 0.75; text-decoration: none; font-size: 11.5px; text-align: center; line-height: 1.2; }
 .rail a:hover { opacity: 1; background: color-mix(in srgb, var(--bg) 12%, transparent); }
 .rail a[aria-current="page"] { opacity: 1; background: var(--accent); color: var(--accent-ink); }
@@ -440,7 +440,7 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .acct { position: relative; }
 .acct .menu { position: absolute; right: 0; top: calc(100% + 4px); min-width: 180px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgb(0 0 0 / 0.12); padding: 6px; display: grid; z-index: 30; }
 .acct .menu[hidden] { display: none; }
-.acct .menu button { text-align: left; padding: 10px 12px; border: 0; background: none; border-radius: 6px; font: inherit; color: var(--fg); cursor: pointer; min-height: 40px; }
+.acct .menu button { text-align: left; padding: 10px 12px; border: 0; background: none; border-radius: 6px; font: inherit; color: var(--fg); cursor: pointer; min-height: 44px; }
 .acct .menu button:hover, .acct .menu button:focus { background: var(--surface-2); }
 @media (max-width: 759px) {
   #app { padding-left: 0; padding-bottom: 64px; }
@@ -448,3 +448,35 @@ label.check { display: flex; gap: 6px; align-items: center; }
   .rail a { flex: 1; padding: 6px 2px; }
   .brand span { display: none; }
 }
+
+.rail .rail-logo { opacity: 1; font-weight: 700; font-size: 15px; letter-spacing: 0.04em; padding: 12px 4px 18px; }
+.rail .rail-logo:hover { background: none; }
+.who #lang-btn, .who #acct-btn { min-height: 44px; }
+.who .iconbtn.labeled { width: auto; padding: 0 12px; gap: 6px; font-size: 14px; }
+.avatar { display: none; width: 30px; height: 30px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); font-weight: 600; align-items: center; justify-content: center; }
+.acct-full { margin: 0; padding: 8px 12px 6px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+/* แจ้งทีมงาน: form beside the list, one column on phones */
+.sup-page { display: grid; grid-template-columns: minmax(0, 440px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.sup-form { display: grid; gap: 8px; }
+.sup-form .sup-types { display: grid; gap: 8px; border: 0; padding: 0; margin: 0 0 6px; }
+.sup-form .sup-types .radio { display: flex; gap: 10px; align-items: flex-start; }
+.sup-form .sup-types .radio > span { display: grid; gap: 2px; min-width: 0; }
+.sup-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sup-2 > div { display: grid; gap: 4px; min-width: 0; }
+.sup-bug { display: grid; gap: 8px; }
+.sup-form .check { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+.sup-side { min-width: 0; }
+.sup-act { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+.tag.warn { background: var(--warn-soft, #fdecc8); color: var(--warn, #8a5a00); padding: 1px 8px; border-radius: 6px; font-size: 12px; font-weight: 600; }
+@media (max-width: 899px) { .sup-page { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 759px) {
+  .rail .rail-logo { display: none; }
+  .top { flex-wrap: nowrap; padding: 8px 12px; gap: 8px; }
+  .who { gap: 4px; }
+  .who .iconbtn .iconlabel, #who-name, #acct-btn > span:last-child { display: none; }
+  .who .iconbtn.labeled { width: 44px; padding: 0; }
+  .avatar { display: inline-flex; }
+  #company-pick { max-width: 120px; }
+  .sup-2 { grid-template-columns: 1fr; }
+}
+.sup-2 input, .sup-2 select { width: 100%; min-width: 0; box-sizing: border-box; }

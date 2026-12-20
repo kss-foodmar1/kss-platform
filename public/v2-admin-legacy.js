@@ -57,11 +57,11 @@ function fmtDateTime(iso) {
 
 
 const OPS_KIND = {
-  bug: 'แจ้งปัญหา (Bug)',
-  request: 'ขอฟีเจอร์ (Request)',
+  bug: 'แจ้งปัญหา',
+  request: 'ขอเพิ่มความสามารถ',
   data: 'ตัวเลข/ข้อมูลไม่ตรง',
   connect: 'เชื่อมต่อข้อมูล',
-  howto: 'วิธีใช้งาน',
+  howto: 'ถามวิธีใช้',
   billing: 'แพ็กเกจ/ชำระเงิน',
   wish: 'อยากเห็นข้อมูลเพิ่ม',
   feedback: 'ความเห็น/ข้อเสนอแนะ',
@@ -202,7 +202,7 @@ async function renderAdminHome(main, shown = 25, filter = null) {
 
 
 function opsContextChips(ctx) {
-  const labels = { page: 'หน้า', dashboard_name: 'Dashboard', widget_title: 'Widget', date_range: 'ช่วงวันที่', filters: 'ตัวกรอง', error: 'ข้อความที่เห็น', asked_ai: 'ถามแชทว่า', suggested: 'ระบบเสนอ widget' };
+  const labels = { page: 'หน้า', branch: 'สาขา', doc_ref: 'เลขเอกสาร', supplier: 'ซัพพลายเออร์', dashboard_name: 'Dashboard', widget_title: 'Widget', date_range: 'ช่วงวันที่', filters: 'ตัวกรอง', error: 'ข้อความที่เห็น', asked_ai: 'ถามแชทว่า', suggested: 'ระบบเสนอ widget' };
   return Object.keys(labels).filter((k) => ctx && ctx[k]).map((k) => `<span class="ops-ctx"><i>${labels[k]}</i> ${esc(ctx[k])}</span>`).join('');
 }
 
@@ -213,12 +213,17 @@ function renderSupportList(container, list, { withCompany, onChange }) {
   }
   container.innerHTML = `<ul class="ops-sup">${list.map((r) => `<li class="ops-sup-item ops-s-${r.status}" data-id="${r.id}">
     <div class="ops-sup-head">
-      <span class="ops-kind">${esc(OPS_KIND[r.kind] || r.kind)}</span>
+      ${r.urgent && r.status !== 'done' ? '<span class="ops-status ops-st-open">กระทบงานวันนี้</span>' : ''}
+      <label class="sr-only" for="sk-${r.id}">ประเภทเรื่อง</label>
+      <select id="sk-${r.id}" class="ops-kind-sel">${Object.entries(OPS_KIND).map(([k, l]) => `<option value="${k}"${k === r.kind ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
       ${withCompany ? `<button type="button" class="ops-q-name" data-co="${r.company_id}">${esc(r.company)}</button>` : ''}
       <span class="muted">${esc(r.who || r.who_email || '')} · ${esc(opsAgo(r.created_at))}</span>
       <span class="ops-status ops-st-${r.status}">${esc(OPS_STATUS[r.status])}</span>
     </div>
     <p class="ops-msg">${esc(r.message)}</p>
+    ${r.followup ? `<p class="ops-msg"><strong>ลูกค้าแจ้งว่ายังไม่หาย${r.reopened > 1 ? ` (ครั้งที่ ${r.reopened})` : ''}:</strong> ${esc(r.followup)}</p>` : ''}
+    ${r.has_image ? `<p><a href="/api/admin/ops/support/${r.id}/image" target="_blank" rel="noopener">ดูรูปหน้าจอที่แนบ</a></p>` : ''}
+    ${r.status === 'done' && r.confirmed_at ? '<p class="muted">ลูกค้ายืนยันแล้วว่าใช้ได้</p>' : ''}
     ${opsContextChips(r.context) ? `<div class="ops-ctxs">${opsContextChips(r.context)}</div>` : ''}
     <div class="ops-sup-act">
       <label class="sr-only" for="sn-${r.id}">บันทึกถึงลูกค้า</label>
@@ -233,7 +238,7 @@ function renderSupportList(container, list, { withCompany, onChange }) {
       const item = b.closest('.ops-sup-item');
       b.disabled = true;
       try {
-        await api(`/api/admin/ops/support/${item.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.st, note: item.querySelector('.ops-note').value }) });
+        await api(`/api/admin/ops/support/${item.dataset.id}`, { method: 'PATCH', body: JSON.stringify({ status: b.dataset.st, note: item.querySelector('.ops-note').value, kind: item.querySelector('.ops-kind-sel').value }) });
         refreshOpsBadges();
         onChange();
       } catch (err) {
@@ -263,7 +268,7 @@ async function renderSupportInbox(main, view = {}) {
       ${[['', 'ที่ยังไม่เสร็จ'], ['done', 'เสร็จแล้ว']].map(([k, l]) => `<button type="button" role="tab" class="settings-tab${status === k ? ' on' : ''}" data-st="${k}" aria-selected="${status === k}">${l}</button>`).join('')}
     </div>
     <div class="range-control sup-kinds" role="group" aria-label="ประเภทเรื่อง">
-      ${[['', 'ทุกเรื่อง'], ['problems', 'ปัญหา'], ['ideas', 'คำขอข้อมูลและความเห็น']].map(([k, l]) => `<button type="button" class="range-chip${kind === k ? ' active' : ''}" data-kind="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}
+      ${[['', 'ทุกเรื่อง'], ['problems', 'ปัญหา'], ['questions', 'ถามวิธีใช้'], ['ideas', 'ขอเพิ่มความสามารถและความเห็น']].map(([k, l]) => `<button type="button" class="range-chip${kind === k ? ' active' : ''}" data-kind="${k}" aria-pressed="${kind === k}">${l}</button>`).join('')}
     </div>
     ${kind === 'ideas' ? '<p class="muted">สิ่งที่ลูกค้าอยากเห็น ระบบแนบคำถามที่ถามแชทและ widget ที่ระบบเสนอไว้ให้ ถ้าเสนอแล้วลูกค้ายังส่งมา แปลว่า widget ที่มีอยู่ยังไม่ตอบโจทย์ ตอบในช่องข้อความถึงลูกค้าว่าทำได้ไหมและเมื่อไหร่</p>' : ''}
     <div class="sup-list"></div>`;

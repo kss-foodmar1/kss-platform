@@ -28,6 +28,26 @@ function maskSecrets(text) {
     .replace(/[A-Za-z0-9_\-+\/=]{24,}/g, '[ซ่อน]');
 }
 const clean = (v, n) => maskSecrets(clip(v, n));
+
+// One screenshot per request, sent as a data URL. The type is read from the bytes, not the label.
+const MAX_IMAGE = 1.5 * 1024 * 1024;
+function readImage(dataUrl) {
+  if (!dataUrl) return null;
+  const m = /^data:image\/[a-z+]+;base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl));
+  if (!m) throw Object.assign(new Error('แนบได้เฉพาะรูป JPG, PNG หรือ WebP'), { status: 400 });
+  const buf = Buffer.from(m[1], 'base64');
+  if (buf.length > MAX_IMAGE) throw Object.assign(new Error('รูปใหญ่เกิน 1.5 MB'), { status: 400 });
+  const type = buf[0] === 0xff && buf[1] === 0xd8 ? 'image/jpeg'
+    : buf.slice(0, 8).toString('hex') === '89504e470d0a1a0a' ? 'image/png'
+    : buf.slice(0, 4).toString() === 'RIFF' && buf.slice(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
+  if (!type) throw Object.assign(new Error('แนบได้เฉพาะรูป JPG, PNG หรือ WebP'), { status: 400 });
+  return { buf, type };
+}
+const sendImage = (res, row) => {
+  if (!row || !row.image_data) return res.status(404).json({ error: 'ไม่มีรูป' });
+  res.set({ 'Content-Type': row.image_type, 'Cache-Control': 'private, max-age=300', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });
+  res.send(row.image_data);
+};
 const RETENTION_MONTHS = 12;
 async function purgeOld() {
   const [r] = await pool.query(`DELETE FROM support_requests WHERE status = 'done' AND COALESCE(handled_at, created_at) < (NOW() - INTERVAL ? MONTH)`, [RETENTION_MONTHS]);
@@ -38,7 +58,7 @@ async function purgeOld() {
 function cleanContext(raw) {
   const c = raw && typeof raw === 'object' ? raw : {};
   const out = {};
-  for (const [k, n] of [['page', 80], ['dashboard_name', 120], ['widget_title', 120], ['filters', 300], ['error', 300], ['date_range', 60], ['asked_ai', 300], ['suggested', 300]]) {
+  for (const [k, n] of [['page', 80], ['dashboard_name', 120], ['widget_title', 120], ['filters', 300], ['error', 300], ['date_range', 60], ['asked_ai', 300], ['suggested', 300], ['branch', 120], ['supplier', 120], ['doc_ref', 80]]) {
     if (c[k]) out[k] = clean(c[k], n);
   }
   if (Number.isInteger(Number(c.dashboard_id)) && Number(c.dashboard_id) > 0) out.dashboard_id = Number(c.dashboard_id);
@@ -60,9 +80,11 @@ customerRouter.post(
     const [[today]] = await pool.query(
       `SELECT COUNT(*) AS n FROM support_requests WHERE user_id = ? AND created_at >= (NOW() - INTERVAL 1 DAY)`, [req.user.id]);
     if (today.n >= DAILY_LIMIT) return res.status(429).json({ error: 'วันนี้แจ้งครบจำนวนที่กำหนดแล้ว รอทีมงานตอบกลับก่อนนะ' });
+    let img;
+    try { img = readImage(b.image); } catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
     const [r] = await pool.query(
-      `INSERT INTO support_requests (company_id, user_id, kind, message, context_json) VALUES (?, ?, ?, ?, ?)`,
-      [req.user.company_id, req.user.id, kind, message, JSON.stringify(cleanContext(b.context))]
+      `INSERT INTO support_requests (company_id, user_id, kind, message, context_json, urgent, image_data, image_type) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [req.user.company_id, req.user.id, kind, message, JSON.stringify(cleanContext(b.context)), !!b.urgent, img ? img.buf : null, img ? img.type : null]
     );
     res.status(201).json({ ok: true, id: r.insertId });
   })
@@ -75,13 +97,49 @@ customerRouter.get(
     // A company admin sees the whole company's requests; a viewer sees their own.
     const own = req.user.role === 'company_admin';
     const [rows] = await pool.query(
-      `SELECT r.id, r.kind, r.message, r.status, r.note, r.created_at, r.handled_at, r.reply_unseen, u.display_name AS who
+      `SELECT r.id, r.kind, r.message, r.status, r.note, r.created_at, r.handled_at, r.reply_unseen, r.urgent, r.followup, r.reopened, r.confirmed_at,
+              (r.image_data IS NOT NULL) AS has_image, u.display_name AS who
          FROM support_requests r LEFT JOIN users u ON u.id = r.user_id
         WHERE r.company_id = ? ${own ? '' : 'AND r.user_id = ?'} ORDER BY r.reply_unseen DESC, r.created_at DESC LIMIT 20`,
       own ? [req.user.company_id] : [req.user.company_id, req.user.id]
     );
-    rows.forEach((r) => (r.reply_unseen = !!r.reply_unseen));
+    rows.forEach((r) => { r.reply_unseen = !!r.reply_unseen; r.urgent = !!r.urgent; r.has_image = !!r.has_image; });
     res.json({ list: rows, unseen: rows.filter((r) => r.reply_unseen).length });
+  })
+);
+
+// Requests this person may see: the whole company for its admin, own ones otherwise.
+async function ownRequest(req, id) {
+  const own = req.user.role === 'company_admin';
+  const [[row]] = await pool.query(
+    `SELECT * FROM support_requests WHERE id = ? AND company_id = ? ${own ? '' : 'AND user_id = ?'}`,
+    own ? [id, req.user.company_id] : [id, req.user.company_id, req.user.id]);
+  return row || null;
+}
+customerRouter.get('/:id(\\d+)/image', wrap(async (req, res) => sendImage(res, req.user.company_id ? await ownRequest(req, req.params.id) : null)));
+
+// "ยังไม่หาย": the customer opens a finished request again, with what they still see.
+customerRouter.post(
+  '/:id(\\d+)/reopen',
+  wrap(async (req, res) => {
+    const row = req.user.company_id ? await ownRequest(req, req.params.id) : null;
+    if (!row) return res.status(404).json({ error: 'ไม่พบเรื่องนี้' });
+    if (row.status !== 'done') return res.status(409).json({ error: 'เรื่องนี้ยังเปิดอยู่' });
+    const msg = clean((req.body || {}).message, 1000).trim();
+    if (msg.length < 5) return res.status(400).json({ error: 'บอกหน่อยว่ายังเห็นอะไรอยู่ (อย่างน้อย 5 ตัวอักษร)' });
+    await pool.query(`UPDATE support_requests SET status = 'open', followup = ?, reopened = reopened + 1, confirmed_at = NULL, reply_unseen = FALSE WHERE id = ?`, [msg, row.id]);
+    res.json({ ok: true });
+  })
+);
+// "แก้แล้ว ใช้ได้": the customer confirms a finished request.
+customerRouter.post(
+  '/:id(\\d+)/confirm',
+  wrap(async (req, res) => {
+    const row = req.user.company_id ? await ownRequest(req, req.params.id) : null;
+    if (!row) return res.status(404).json({ error: 'ไม่พบเรื่องนี้' });
+    if (row.status !== 'done') return res.status(409).json({ error: 'เรื่องนี้ยังไม่เสร็จ' });
+    await pool.query(`UPDATE support_requests SET confirmed_at = NOW() WHERE id = ?`, [row.id]);
+    res.json({ ok: true });
   })
 );
 
@@ -194,19 +252,26 @@ adminRouter.get(
     if (cid) { where.push('r.company_id = ?'); args.push(cid); }
     // ?kind=ideas: data wishes and feedback only (what customers want next), apart from problems
     if (req.query.kind === 'ideas') where.push(`r.kind IN ('wish','feedback','request')`);
-    else if (req.query.kind === 'problems') where.push(`r.kind NOT IN ('wish','feedback','request')`);
+    else if (req.query.kind === 'questions') where.push(`r.kind = 'howto'`);
+    else if (req.query.kind === 'problems') where.push(`r.kind NOT IN ('wish','feedback','request','howto')`);
     const [rows] = await pool.query(
       `SELECT r.id, r.company_id, c.name AS company, r.kind, r.message, r.context_json, r.status, r.note, r.created_at, r.handled_at,
+              r.urgent, r.followup, r.reopened, r.confirmed_at, (r.image_data IS NOT NULL) AS has_image,
               u.display_name AS who, u.email AS who_email, h.display_name AS handler
          FROM support_requests r JOIN companies c ON c.id = r.company_id
          LEFT JOIN users u ON u.id = r.user_id LEFT JOIN users h ON h.id = r.handled_by
-        WHERE ${where.join(' AND ')} ORDER BY (r.status = 'open') DESC, r.created_at DESC LIMIT 100`,
+        WHERE ${where.join(' AND ')} ORDER BY (r.status <> 'done' AND r.urgent) DESC, (r.status = 'open') DESC, r.created_at DESC LIMIT 100`,
       args
     );
-    rows.forEach((r) => { try { r.context = JSON.parse(r.context_json || '{}'); } catch (e) { r.context = {}; } delete r.context_json; });
+    rows.forEach((r) => { try { r.context = JSON.parse(r.context_json || '{}'); } catch (e) { r.context = {}; } delete r.context_json; r.urgent = !!r.urgent; r.has_image = !!r.has_image; });
     res.json({ list: rows });
   })
 );
+
+adminRouter.get('/support/:id(\\d+)/image', wrap(async (req, res) => {
+  const [[row]] = await pool.query(`SELECT image_data, image_type FROM support_requests WHERE id = ?`, [req.params.id]);
+  sendImage(res, row);
+}));
 
 adminRouter.patch(
   '/support/:id',
@@ -218,9 +283,11 @@ adminRouter.patch(
     // the customer's bell lights up when there is something new for them to read
     const [[before]] = await pool.query(`SELECT status, note FROM support_requests WHERE id = ?`, [req.params.id]);
     const news = !!before && ((note || '') !== (before.note || '') || status !== before.status) && (!!note || status === 'done');
+    // KSS may file a request under another kind while sorting it (e.g. a bug that is really a data question).
+    const kind = KINDS.includes(b.kind) ? b.kind : null;
     const [r] = await pool.query(
-      `UPDATE support_requests SET status = ?, note = ?, handled_by = ?, handled_at = NOW()${news ? ', reply_unseen = TRUE' : ''} WHERE id = ?`,
-      [status, note, req.user.id, req.params.id]
+      `UPDATE support_requests SET status = ?, note = ?, handled_by = ?, handled_at = NOW()${kind ? ', kind = ?' : ''}${news ? ', reply_unseen = TRUE' : ''} WHERE id = ?`,
+      kind ? [status, note, req.user.id, kind, req.params.id] : [status, note, req.user.id, req.params.id]
     );
     if (!r.affectedRows) return res.status(404).json({ error: 'ไม่พบรายการ' });
     res.json({ ok: true });

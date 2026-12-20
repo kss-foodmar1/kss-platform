@@ -687,16 +687,40 @@
   // ---------- แจ้งทีมงาน: Bug / Request from customers (Sukit 2026-12-20) ----------
   // Goes to the KSS inbox (ผู้ดูแล KSS › เรื่องที่ลูกค้าแจ้ง): bugs with the problems, requests with the ideas.
   const SUP_TYPE = [
-    ['bug', 'แจ้งปัญหา (Bug)', 'ตัวเลขไม่ตรง หน้าจอผิดพลาด หรือใช้งานไม่ได้'],
-    ['request', 'ขอฟีเจอร์ (Request)', 'รายงาน กราฟ หรือการทำงานที่อยากให้มี'],
-    ['howto', 'สอบถามวิธีใช้', 'ไม่แน่ใจว่าต้องทำอย่างไร'],
+    ['bug', 'แจ้งปัญหา', 'ตัวเลขไม่ตรง หน้าจอผิดพลาด หรือใช้งานไม่ได้'],
+    ['request', 'ขอเพิ่มความสามารถ', 'รายงาน กราฟ หรือการทำงานที่อยากให้มี'],
+    ['howto', 'ถามวิธีใช้', 'ไม่แน่ใจว่าต้องทำอย่างไร'],
   ];
-  const SUP_KIND = { bug: 'แจ้งปัญหา (Bug)', request: 'ขอฟีเจอร์ (Request)', howto: 'สอบถามวิธีใช้', data: 'ตัวเลข/ข้อมูลไม่ตรง', connect: 'เชื่อมต่อข้อมูล', billing: 'แพ็กเกจ/ชำระเงิน', wish: 'อยากเห็นข้อมูลเพิ่ม', feedback: 'ความเห็น', other: 'เรื่องอื่น' };
+  const SUP_KIND = { bug: 'แจ้งปัญหา', request: 'ขอเพิ่มความสามารถ', howto: 'ถามวิธีใช้', data: 'ตัวเลข/ข้อมูลไม่ตรง', connect: 'เชื่อมต่อข้อมูล', billing: 'แพ็กเกจ/ชำระเงิน', wish: 'อยากเห็นข้อมูลเพิ่ม', feedback: 'ความเห็น', other: 'เรื่องอื่น' };
   const SUP_STATUS = { open: 'รอทีมงาน', doing: 'กำลังดูแล', done: 'เรียบร้อย' };
+  // Page paths shown to customers by name, not by URL.
+  const pageName = (p) => {
+    if (!p) return '';
+    const m = [[/^\/v2\/reports\/?$/, 'หน้ารายงาน'], [/^\/v2\/reports\//, 'รายงาน'], [/^\/v2\/dashboards/, 'แดชบอร์ด'], [/^\/v2\/settings/, 'ตั้งค่า']].find(([re]) => re.test(p));
+    if (!m) return p;
+    const id = p.replace(/^\/v2\/reports\/?/, '');
+    return m[1] === 'รายงาน' && id ? `รายงาน ${decodeURIComponent(id)}` : m[1];
+  };
   let lastPage = '';
   const fmtTime = (v) => { if (!v) return ''; const d = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(v) ? v : String(v).replace(' ', 'T') + 'Z'); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(window.I18N ? I18N.locale() : 'th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
   async function refreshSupBadge() {
     try { const d = await api('/api/support/mine'); const b = $('#sup-badge'); if (b) { b.textContent = d.unseen || ''; b.hidden = !d.unseen; } } catch { /* quiet */ }
+  }
+  // Shrink a screenshot in the browser so it fits the 1.5 MB limit (JPEG, longest side 1600px).
+  function shrinkImage(file) {
+    return new Promise((resolve, reject) => {
+      if (!/^image\/(png|jpeg|webp)$/.test(file.type)) return reject(new Error('แนบได้เฉพาะรูป JPG, PNG หรือ WebP'));
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        const out = c.toDataURL('image/jpeg', 0.85);
+        if (out.length * 0.75 > 1.5 * 1024 * 1024) reject(new Error('รูปใหญ่เกิน 1.5 MB')); else resolve(out);
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('เปิดรูปนี้ไม่ได้')); };
+      img.src = url;
+    });
   }
   async function pageSupport() {
     setNav('support');
@@ -704,37 +728,91 @@
     if (drawerOpen()) hideDrawer();
     $('.filters').hidden = true;
     const from = lastPage && !lastPage.startsWith('/v2/support') ? lastPage : '';
+    const r0 = rangeOf(state.filters);
+    let branches = [];
+    try { branches = (await api('/api/v2/filters')).branches || []; } catch { /* list stays empty */ }
+    const opt = (v) => `<option value="${esc(v)}"${v === state.filters.branch ? ' selected' : ''}>${esc(v)}</option>`;
     main().innerHTML = `
-      <div class="pagehead"><div><h1>แจ้งทีมงาน</h1><p class="muted">แจ้งปัญหาหรือขอฟีเจอร์ ทีม KSS เห็นทุกเรื่องและตอบกลับที่หน้านี้</p></div></div>
-      <div class="settings">
-        <form id="sup-form" class="card adm-card picker" novalidate>
+      <div class="pagehead"><div><h1>แจ้งทีมงาน</h1><p class="muted">แจ้งปัญหา ขอเพิ่มความสามารถ หรือถามวิธีใช้ ทีม KSS เห็นทุกเรื่องและตอบกลับที่หน้านี้</p></div></div>
+      <div class="sup-page">
+        <form id="sup-form" class="card sup-form" novalidate>
           <fieldset class="sup-types"><legend>เรื่องอะไร</legend>${SUP_TYPE.map(([k, l, h], i) => `<label class="radio"><input type="radio" name="kind" value="${k}" ${i === 0 ? 'checked' : ''}><span><strong>${esc(l)}</strong><span class="muted small">${esc(h)}</span></span></label>`).join('')}</fieldset>
           <label for="sup-title">หัวข้อ</label><input id="sup-title" maxlength="100" required placeholder="เช่น ยอดซื้อสาขาสยามไม่ตรงกับ FMH">
-          <label for="sup-msg">รายละเอียด</label><textarea id="sup-msg" rows="5" maxlength="850" required placeholder="เกิดที่หน้าไหน ช่วงวันที่เท่าไร เห็นอะไร และควรเป็นอะไร"></textarea>
-          ${from ? `<p class="muted small">แนบหน้าที่เปิดอยู่ก่อนหน้านี้ไปด้วย: ${esc(from)}</p>` : ''}
+          <label for="sup-msg">รายละเอียด</label><textarea id="sup-msg" rows="5" maxlength="850" required placeholder="เห็นอะไร และควรเป็นอะไร"></textarea>
+          <div class="sup-bug">
+            <div class="sup-2">
+              <div><label for="sup-branch">สาขา <span class="muted small">(ถ้ามี)</span></label>
+                <select id="sup-branch"><option value="">ไม่ระบุ / ทุกสาขา</option>${branches.map(opt).join('')}</select></div>
+              <div><label for="sup-doc">เลขที่ PO / GRN / ใบแจ้งหนี้ <span class="muted small">(ถ้ามี)</span></label><input id="sup-doc" maxlength="80" placeholder="เช่น PO2026-0142"></div>
+            </div>
+            <div class="sup-2">
+              <div><label for="sup-start">ช่วงวันที่ที่เจอปัญหา ตั้งแต่</label><input id="sup-start" type="date" value="${esc(r0.start)}"></div>
+              <div><label for="sup-end">ถึง</label><input id="sup-end" type="date" value="${esc(r0.end)}"></div>
+            </div>
+          </div>
+          <label class="check"><input type="checkbox" id="sup-urgent"> <span>กระทบงานวันนี้ <span class="muted small">(เช่น สั่งของหรือปิดรอบบัญชีไม่ได้)</span></span></label>
+          <label for="sup-img">แนบรูปหน้าจอ <span class="muted small">(ถ้ามี, 1 รูป)</span></label>
+          <input id="sup-img" type="file" accept="image/png,image/jpeg,image/webp">
+          ${from ? `<p class="muted small">แนบหน้าที่เปิดอยู่ก่อนหน้านี้ไปด้วย: ${esc(pageName(from))}</p>` : ''}
           <p class="err" id="sup-err" role="alert"></p><p class="ok" id="sup-ok" role="status"></p>
           <div class="edit-bar"><button class="btn primary" type="submit" id="sup-go">ส่งเรื่อง</button></div>
         </form>
-        <section><h2>เรื่องที่แจ้งไว้</h2><div id="sup-list"><p class="muted">กำลังโหลด…</p></div></section>
+        <section class="sup-side"><h2>เรื่องที่แจ้งไว้</h2><div id="sup-list"><p class="muted">กำลังโหลด…</p></div></section>
       </div>`;
+    const form = $('#sup-form');
+    const syncKind = () => { $('.sup-bug').hidden = form.kind.value !== 'bug'; };
+    form.querySelectorAll('input[name=kind]').forEach((r) => r.addEventListener('change', syncKind));
     const list = async () => {
       const d = await api('/api/support/mine');
-      $('#sup-list').innerHTML = d.list.length ? `<ul class="sup-mine">${d.list.map((r) => `<li class="ln-row${r.reply_unseen ? ' unseen' : ''}"><div class="ln-main">
-        <strong>${esc(r.message.split('\n')[0].replace(/^หัวข้อ: /, ''))}</strong>
-        <span class="muted small">${esc(SUP_KIND[r.kind] || r.kind)} · ${esc(SUP_STATUS[r.status] || r.status)} · ${esc(fmtTime(r.created_at))}${r.who ? ' · ' + esc(r.who) : ''}</span>
-        ${r.note ? `<p class="sup-reply"><strong>ทีม KSS:</strong> ${esc(r.note)}</p>` : ''}</div></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มีเรื่องที่แจ้ง</p>';
+      $('#sup-list').innerHTML = d.list.length ? `<ul class="sup-mine">${d.list.map((r) => `<li class="ln-row${r.reply_unseen ? ' unseen' : ''}" data-id="${r.id}"><div class="ln-main">
+        <strong>${r.urgent ? '<span class="tag warn">กระทบงานวันนี้</span> ' : ''}${esc(r.message.split('\n')[0].replace(/^หัวข้อ: /, ''))}</strong>
+        <span class="muted small">${esc(SUP_KIND[r.kind] || r.kind)} · ${esc(SUP_STATUS[r.status] || r.status)}${r.reopened ? ` · เปิดใหม่ ${r.reopened} ครั้ง` : ''} · ${esc(fmtTime(r.created_at))}${r.who ? ' · ' + esc(r.who) : ''}</span>
+        ${r.has_image ? `<a class="small" href="/api/support/${r.id}/image" target="_blank" rel="noopener">ดูรูปที่แนบ</a>` : ''}
+        ${r.followup ? `<p class="small"><strong>แจ้งเพิ่ม:</strong> ${esc(r.followup)}</p>` : ''}
+        ${r.note ? `<p class="sup-reply"><strong>ทีม KSS:</strong> ${esc(r.note)}</p>` : ''}
+        ${r.status === 'done' ? (r.confirmed_at ? '<p class="muted small">ยืนยันแล้วว่าใช้ได้</p>'
+          : `<div class="sup-act"><button class="btn small" type="button" data-confirm>แก้แล้ว ใช้ได้</button><button class="btn small ghost" type="button" data-reopen>ยังไม่หาย</button></div>`) : ''}
+      </div></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มีเรื่องที่แจ้ง</p>';
+      $('#sup-list').querySelectorAll('[data-confirm]').forEach((b) => b.addEventListener('click', async () => {
+        b.disabled = true;
+        try { await api(`/api/support/${b.closest('li').dataset.id}/confirm`, { method: 'POST', body: {} }); await list(); } catch (err) { b.disabled = false; b.insertAdjacentHTML('afterend', `<span class="err" role="alert"> ${esc(err.message)}</span>`); }
+      }));
+      $('#sup-list').querySelectorAll('[data-reopen]').forEach((b) => b.addEventListener('click', () => {
+        const id = b.closest('li').dataset.id;
+        openModal('ยังไม่หาย', `<form id="ro-form" novalidate><label for="ro-msg">ตอนนี้ยังเห็นอะไรอยู่</label><textarea id="ro-msg" rows="4" maxlength="900" required></textarea>
+          <p class="err" id="ro-err" role="alert"></p><div class="edit-bar"><button class="btn primary" type="submit">เปิดเรื่องอีกครั้ง</button></div></form>`);
+        $('#ro-msg').focus();
+        $('#ro-form').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const m = $('#ro-msg').value.trim();
+          if (m.length < 5) { $('#ro-err').textContent = 'เล่าอีกนิดว่ายังเห็นอะไรอยู่'; return; }
+          try { await api(`/api/support/${id}/reopen`, { method: 'POST', body: { message: m } }); closeModal(); await list(); } catch (err) { $('#ro-err').textContent = err.message; }
+        });
+      }));
       if (d.unseen) { await api('/api/support/seen', { method: 'POST', body: {} }).catch(() => {}); refreshSupBadge(); }
     };
-    $('#sup-form').addEventListener('submit', async (e) => {
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const f = e.target; $('#sup-err').textContent = ''; $('#sup-ok').textContent = '';
-      const title = $('#sup-title').value.trim(), msg = $('#sup-msg').value.trim();
+      $('#sup-err').textContent = ''; $('#sup-ok').textContent = '';
+      const title = $('#sup-title').value.trim(), msg = $('#sup-msg').value.trim(), kind = form.kind.value;
       if (title.length < 3) { $('#sup-err').textContent = 'ใส่หัวข้อสั้นๆ'; $('#sup-title').focus(); return; }
       if (msg.length < 5) { $('#sup-err').textContent = 'เล่ารายละเอียดอีกนิด'; $('#sup-msg').focus(); return; }
+      const st = $('#sup-start').value, en = $('#sup-end').value;
+      if (kind === 'bug' && st && en && st > en) { $('#sup-err').textContent = 'วันเริ่มต้องไม่หลังวันสุดท้าย'; $('#sup-start').focus(); return; }
       const go = $('#sup-go'); go.disabled = true;
       try {
-        await api('/api/support', { method: 'POST', body: { kind: f.kind.value, message: `หัวข้อ: ${title}\n${msg}`, context: { page: from || location.pathname, date_range: state.filters ? `${state.filters.range || ''} ${state.filters.start || ''} ${state.filters.end || ''}`.trim() : '' } } });
-        f.reset(); $('#sup-ok').textContent = 'ส่งเรื่องแล้ว ทีม KSS จะตอบกลับที่หน้านี้';
+        const f = $('#sup-img').files[0];
+        const image = f ? await shrinkImage(f) : undefined;
+        const context = { page: pageName(from || location.pathname) };
+        if (kind === 'bug') {
+          if (st || en) context.date_range = `${st || '?'} ถึง ${en || '?'}`;
+          if ($('#sup-branch').value) context.branch = $('#sup-branch').value;
+          if ($('#sup-doc').value.trim()) context.doc_ref = $('#sup-doc').value.trim();
+          if (state.filters.supplier) context.supplier = state.filters.supplier;
+        }
+        await api('/api/support', { method: 'POST', body: { kind, message: `หัวข้อ: ${title}\n${msg}`, urgent: $('#sup-urgent').checked, image, context } });
+        form.reset(); $('#sup-start').value = r0.start; $('#sup-end').value = r0.end; syncKind();
+        $('#sup-ok').textContent = 'ส่งเรื่องแล้ว ทีม KSS จะตอบกลับที่หน้านี้';
         await list();
       } catch (err) { $('#sup-err').textContent = err.message; }
       go.disabled = false;
@@ -799,7 +877,7 @@
     }
   }
   document.addEventListener('click', (e) => {
-    const a = e.target.closest('a[data-link], .nav a[data-nav]');
+    const a = e.target.closest('a[data-link], a[data-nav], a.rail-logo');
     if (!a || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     go(a.getAttribute('href')).then(() => main().focus());
@@ -828,7 +906,13 @@
     const set = (open) => { m.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (open) m.querySelector('button').focus(); };
     b.addEventListener('click', (e) => { e.stopPropagation(); set(m.hidden); });
     document.addEventListener('click', (e) => { if (!e.target.closest('.acct')) set(false); });
-    m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { set(false); b.focus(); } });
+    m.addEventListener('keydown', (e) => {
+      const items = [...m.querySelectorAll('button')], i = items.indexOf(document.activeElement);
+      if (e.key === 'Escape') { set(false); b.focus(); }
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length].focus(); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); items[e.key === 'Home' ? 0 : items.length - 1].focus(); }
+    });
+    b.addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); set(true); } });
     m.addEventListener('click', () => set(false));
   })();
   $('#pw-form').addEventListener('submit', async (e) => {
@@ -892,7 +976,11 @@
     // A temporary password from KSS or a company admin must be replaced before anything else.
     if (state.user.must_change_password) { $('#login').hidden = true; $('#app').hidden = true; $('#pwchange').hidden = false; $('#pw-new').focus(); return; }
     $('#login').hidden = true; $('#app').hidden = false;
-    $('#who-name').textContent = `${state.user.display_name || state.user.email}${state.user.company_name ? ' · ' + state.user.company_name : ''}`;
+    const whoFull = `${state.user.display_name || state.user.email}${state.user.company_name ? ' · ' + state.user.company_name : ''}`;
+    $('#who-name').textContent = whoFull;
+    $('#acct-full').textContent = whoFull;
+    $('#acct-initial').textContent = (state.user.display_name || state.user.email || '?').trim().charAt(0).toUpperCase();
+    $('#acct-btn').setAttribute('aria-label', `บัญชี: ${whoFull}`);
     if (state.user.role === 'kss_superadmin') {
       $('#nav-admin').hidden = false;
       const sel = $('#company-pick');
