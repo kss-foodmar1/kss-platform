@@ -286,6 +286,7 @@
       const body = $('#rbody');
       body.innerHTML = '';
       if (rep.collecting) body.insertAdjacentHTML('beforeend', `<p class="banner">กำลังสะสมข้อมูล · มีข้อมูล ${rep.collecting.have} จาก ${rep.collecting.need} วัน กราฟที่เทียบช่วงเวลาอาจยังไม่สะท้อนภาพจริง</p>`);
+      else if (rep.data && rep.data.from && rep.range && rep.range.start < rep.data.from) body.insertAdjacentHTML('beforeend', `<p class="banner">ข้อมูลเริ่มที่ ${dayLabel(rep.data.from)} ช่วงที่เลือกเริ่ม ${dayLabel(rep.range.start)} ตัวเลขก่อนหน้านั้นจึงยังไม่มี</p>`);
       if (id === 'value-flow') return valueFlowView(body, rep);
       const grid = document.createElement('div');
       grid.className = 'grid';
@@ -387,8 +388,13 @@
     }));
     destroyCharts();
     grid.innerHTML = '';
+    const oldNote = $('#d-partial'); if (oldNote) oldNote.remove();
     const anyRep = Object.values(data).find((x) => x && x.data);
     if (anyRep) $('#f-note').textContent = `${$('#f-note').textContent.split(' · ')[0]} · ${freshness(anyRep)}`;
+    // The range reaches back before the data starts (e.g. "เดือนก่อน" for a company connected this month): say so.
+    const from = Object.values(data).map((x) => x && x.data && x.data.from).filter(Boolean).sort()[0];
+    const r = rangeOf(state.filters);
+    if (from && r.start < from) grid.insertAdjacentHTML('beforebegin', `<p class="banner" id="d-partial">ข้อมูลเริ่มที่ ${dayLabel(from)} ช่วงที่เลือกเริ่ม ${dayLabel(r.start)} ตัวเลขก่อนหน้านั้นจึงยังไม่มี</p>`);
     cur.items.forEach((it, idx) => {
       const rep = data[`${it.report}|${store.get(`grain_${it.report}_${it.chart}`, 'day')}`];
       const meta = state.catalog.flatMap((c) => c.reports).find((r) => r.id === it.report);
