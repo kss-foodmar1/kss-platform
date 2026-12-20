@@ -619,7 +619,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       flash = 'ไม่พบกลุ่มนี้แล้ว';
     }
     // Each company uses its own OA only (Sukit 2026-12-20: there is no KSS central OA).
-    const bot = (v.bots || [])[0] || null;
+    const bot = (v.bots || []).find((b) => b.ready) || (v.bots || [])[0] || null;
     const ready = !!(bot && bot.ready);
     body.innerHTML = `
       <div class="sec-head"><div><h2>กลุ่ม LINE</h2><p class="muted">ข้อความจากแดชบอร์ดส่งเข้ากลุ่มเหล่านี้ทุกเช้า ผ่าน LINE OA ของบริษัท${bot && bot.display_name ? ` (${esc(bot.display_name)})` : ''}</p></div>

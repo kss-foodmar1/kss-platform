@@ -1480,16 +1480,14 @@ function lineQuotaHtml(v) {
   const rows = (v.quota && v.quota.bots) || [];
   const worst = rows.filter((b) => b.level !== 'ok');
   const banners = worst.map((b) => {
-    const who = b.kind === 'central' ? 'โควตาข้อความ LINE ของบริษัทนี้' : `โควตาของบอท "${b.bot_name}"`;
+    const who = `โควตาของ LINE OA "${b.bot_name}"`;
     if (b.level === 'full') return `<div class="error-msg" role="alert"><b>${esc(who)}เดือนนี้เต็มแล้ว</b> (${nTh(b.used)} / ${nTh(b.limit)}) ระบบหยุดส่งทุกอย่างจนถึงต้นเดือนหน้า รวมถึงเรื่องวิกฤต ${v.is_kss ? 'เพิ่มโควตาของบริษัทหรืออัปเกรดแพ็กเกจ LINE OA เพื่อส่งต่อได้ทันที' : 'ติดต่อทีม KSS เพื่อเพิ่มโควตา'}</div>`;
     return `<div class="warn-msg" role="status"><b>${esc(who)}${LINE_LEVEL_TEXT[b.level]}</b> (${nTh(b.used)} / ${nTh(b.limit)} · ${b.pct}%) ${v.is_kss ? 'เพิ่มโควตาก่อนเต็ม' : 'ติดต่อทีม KSS เพื่อเพิ่มโควตาก่อนที่การแจ้งเตือนจะหยุดส่ง'}</div>`;
   }).join('');
   const bars = rows.map((b) => {
-    const label = b.kind === 'central'
-      ? `${v.is_kss ? 'OA กลางของ KSS · โควตาบริษัทนี้' : 'โควตาข้อความเดือนนี้'}`
-      : `บอท "${b.bot_name}"`;
+    const label = `LINE OA "${b.bot_name}"`;
     return `<div class="line-bar-row">
-      <div class="line-bar-text">${esc(label)}: ใช้ ${nTh(b.used)} / ${nTh(b.limit)} (${b.pct}%)${b.kind === 'central' && v.is_kss ? ` · ทั้ง OA ${nTh(b.pool_used)} / ${nTh(b.pool_limit)}` : ''}${lineSourceNote(b)}</div>
+      <div class="line-bar-text">${esc(label)}: ใช้ ${nTh(b.used)} / ${nTh(b.limit)} (${b.pct}%)${lineSourceNote(b)}</div>
       <div class="line-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.min(100, b.pct)}" aria-label="${esc(label)}"><span class="line-bar-fill lvl-${esc(b.level)}" style="width:${Math.min(100, b.pct)}%"></span></div>
     </div>`;
   }).join('');
@@ -1581,13 +1579,13 @@ function lineGroupHtml(g, v) {
 
 function lineBotAdminHtml(v) {
   const rows = v.bots.map((b) => `<tr data-bid="${b.id}">
-      <td>${esc(b.name)}<br><span class="muted">${b.kind === 'central' ? 'OA กลาง (ใช้ร่วมทุกบริษัท)' : 'บอทพิเศษของบริษัทนี้'}</span></td>
+      <td>${esc(b.name)}<br><span class="muted">LINE OA ของบริษัทนี้</span></td>
       <td>${b.ready ? '<span class="dot dot-good" aria-hidden="true"></span> พร้อมส่ง' : `<span class="dot dot-off" aria-hidden="true"></span> ${b.active ? 'ยังไม่ได้ตั้งค่า' : 'ปิดอยู่'}`}</td>
       <td class="num">${nTh(b.monthly_quota)}</td>
       <td><input type="text" readonly class="line-webhook" value="${esc(b.webhook_url)}" aria-label="Webhook URL ของ ${esc(b.name)}"></td>
       <td>${b.kind === 'special' ? `<button type="button" class="btn small ghost bot-edit">แก้ไข</button>` : ''}</td>
     </tr>
-    ${b.kind === 'central' ? `<tr><td colspan="5" class="muted">${b.has_secret && b.has_token ? `ตั้งค่าแล้ว${b.key_source === 'env' ? ' (จาก Railway Variables)' : ''}` : '<b>ยังไม่ได้ตั้งค่า</b>'} · ใส่หรือเปลี่ยนคีย์ของ OA กลางได้ที่เมนู "LINE บอทและโควตา"${b.last_event_at ? ` · Webhook ล่าสุด ${esc(fmtDateTime(b.last_event_at))}: ${esc(b.last_event_note)}` : ''}</td></tr>` : `<tr class="bot-edit-row" hidden><td colspan="5">
+    ${`<tr class="bot-edit-row" hidden><td colspan="5">
       <div class="bot-edit-form" data-bid="${b.id}">
         <label class="field-label">ชื่อบอท</label><input type="text" class="be-name" value="${esc(b.name)}" maxlength="80">
         <label class="field-label">โควตาข้อความต่อเดือน (ตามแพ็กเกจ LINE OA ของบอทนี้)</label><input type="number" min="1" class="be-quota" value="${esc(b.monthly_quota)}">
@@ -1628,7 +1626,7 @@ async function renderLinePanel(container, companyId, flash = '') {
   const usable = (v.bots || []).filter((b) => b.ready && b.active);
   const activeGroups = (v.groups || []).filter((g) => g.enabled).length;
   const state = !v.groups.length ? 'ยังไม่ได้ผูกกลุ่ม — กด "เพิ่มกลุ่ม" ด้านล่างแล้วพิมพ์รหัสในกลุ่ม LINE' : v.enabled ? `เปิดใช้งาน · ${activeGroups} กลุ่ม · ส่งสรุปทุกวัน 08:30 เมื่อมีเรื่องใหม่หรือแย่ลง` : `ผูกแล้ว ${v.groups.length} กลุ่ม · ปิดการส่งอัตโนมัติอยู่`;
-  const addDisabledWhy = !usable.length ? (isKss ? 'ยังไม่มีบอทที่พร้อมใช้ — ตั้งค่า OA กลางใน Railway หรือเพิ่มบอทพิเศษด้านล่าง' : 'ยังไม่พร้อมผูกกลุ่ม — ติดต่อทีม KSS เพื่อเปิดใช้บอท') : v.groups.length + v.codes.length >= v.max_groups ? `บริษัทหนึ่งผูกได้ไม่เกิน ${v.max_groups} กลุ่ม` : '';
+  const addDisabledWhy = !usable.length ? (isKss ? 'ยังไม่มีบอทที่พร้อมใช้ — เชื่อม LINE OA ของบริษัทนี้ที่ Dashboard 2.0 (ตั้งค่า › LINE)' : 'ยังไม่พร้อมผูกกลุ่ม — ติดต่อทีม KSS เพื่อเปิดใช้บอท') : v.groups.length + v.codes.length >= v.max_groups ? `บริษัทหนึ่งผูกได้ไม่เกิน ${v.max_groups} กลุ่ม` : '';
   container.innerHTML = `
     <p class="helper-text" style="margin-top:0;">ส่งสรุป "สิ่งที่ควรดูวันนี้" จาก widget ตัวเตือนเข้ากลุ่ม LINE ของทีมคุณ ผ่านบอทของ KSS ผูกได้หลายกลุ่ม และกำหนดได้ว่าแต่ละกลุ่มรับเรื่องอะไร เช่น กลุ่มผู้บริหารรับทุกอย่าง กลุ่มสาขารับเฉพาะสาขาตัวเอง</p>
     ${v.sample ? '<div class="warn-msg" role="status">บริษัทนี้ยังใช้ข้อมูลตัวอย่าง จึงยังไม่ส่งสรุปเข้ากลุ่ม LINE (ไม่ให้ตัวเลขตัวอย่างหลุดเข้ากลุ่มจริง) จะเริ่มส่งเมื่อสลับเป็นข้อมูลจริง</div>' : ''}
@@ -1829,7 +1827,7 @@ async function renderLineOverview(main) {
     <div class="line-msg" role="status" aria-live="polite"></div>
     <section class="admin-card line-reset">
       <h2>ล้างข้อมูล LINE ทั้งหมด</h2>
-      <p class="helper-text">ใช้ตอนเปลี่ยนไปใช้ OA ใหม่และอยากเริ่มใหม่หมด: ลบกลุ่มที่ผูกไว้ทุกบริษัท รหัสที่ยังไม่ใช้ บอทพิเศษทุกตัว คีย์และโควตาของ OA กลาง และตัวนับข้อความเดือนนี้ · การตั้งค่าของแต่ละบริษัท (เปิดส่ง เกณฑ์ตัวเตือน ตัวเลขรายวัน เพดาน) และตัวนับเดือนก่อน ๆ ยังอยู่ · ย้อนกลับไม่ได้ และบอทยังอยู่ในกลุ่ม LINE ต้องเชิญออกเอง</p>
+      <p class="helper-text">ใช้ตอนเปลี่ยนไปใช้ OA ใหม่และอยากเริ่มใหม่หมด: ลบกลุ่มที่ผูกไว้ทุกบริษัท รหัสที่ยังไม่ใช้ LINE OA ทุกตัวพร้อมคีย์ และตัวนับข้อความเดือนนี้ · การตั้งค่าของแต่ละบริษัท (เปิดส่ง เกณฑ์ตัวเตือน ตัวเลขรายวัน เพดาน) และตัวนับเดือนก่อน ๆ ยังอยู่ · ย้อนกลับไม่ได้ และบอทยังอยู่ในกลุ่ม LINE ต้องเชิญออกเอง</p>
       <label class="field-label" for="lr-confirm">พิมพ์ <b>ล้างข้อมูล LINE</b> เพื่อยืนยัน</label>
       <div class="line-add-row"><input id="lr-confirm" type="text" class="lr-confirm" autocomplete="off"><button type="button" class="btn small danger lr-go" disabled>ล้างข้อมูล LINE ทั้งหมด</button></div>
     </section>
@@ -1858,12 +1856,6 @@ async function renderLineOverview(main) {
       await renderLineOverview(main);
       main.querySelector('.line-msg').innerHTML = `<div class="ok-msg">ล้างข้อมูล LINE แล้ว: ลบ ${r.groups} กลุ่ม และบอทพิเศษ ${r.bots} ตัว — เชื่อม LINE OA ของแต่ละบริษัทได้ที่ Dashboard 2.0</div>`;
     } catch (err) { lrGo.disabled = false; msg(`<div class="error-msg">${esc(err.message)}</div>`); }
-  });
-  const copy = f.querySelector('.cf-copy');
-  copy.addEventListener('click', async () => {
-    const inp = f.querySelector('.cf-webhook');
-    try { await navigator.clipboard.writeText(inp.value); copy.textContent = 'คัดลอกแล้ว'; } catch (e) { inp.select(); copy.textContent = 'กด Ctrl+C เพื่อคัดลอก'; }
-    setTimeout(() => { copy.textContent = 'คัดลอก'; }, 2500);
   });
   box.querySelectorAll('.line-groups-all tbody tr').forEach((tr) => {
     const cid = tr.dataset.cid, gid = tr.dataset.gid;
