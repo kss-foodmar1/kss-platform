@@ -120,7 +120,7 @@ td.num, th.num { text-align: right; }
 .sec-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .sec-head h2 { font-size: 18px; } .sec-head p { margin: 4px 0 0; }
 .ln-list, .cards-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.ln-row { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+.ln-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .ln-icon { width: 40px; height: 40px; border-radius: 10px; background: #06c755; color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; flex: none; }
 .ln-main { display: flex; flex-direction: column; flex: 1; min-width: 0; }
 .ln-main span { font-size: 13px; }
@@ -254,3 +254,4 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .issues li { padding: 6px 10px; border-radius: 6px; }
 .issues li.bad { background: var(--bad-soft); color: var(--bad); }
 .issues li.warn { background: var(--warn-soft); color: var(--warn); }
+.warn-btn { background: var(--warn-soft); color: var(--warn); border-color: transparent; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; }

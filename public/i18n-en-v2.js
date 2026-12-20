@@ -268,6 +268,8 @@
     'โควตา FMH เดือนนี้': 'FMH quota this month',
     'ยอดขาย POS มีถึงวันที่': 'POS sales up to',
     'ผู้ดูแล KSS': 'KSS admin',
+    'ยังไม่ส่งอะไร · เลือกการ์ด': 'Sends nothing yet · choose cards',
+    '· ทุกการ์ด + ตัวเลขเมื่อวาน': "· all cards + yesterday's numbers",
     "ใช้งาน": "Active",
     "ทดลองใช้": "Trial",
     "ระงับ": "Suspended",

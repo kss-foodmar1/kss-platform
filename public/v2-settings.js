@@ -632,7 +632,8 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
         <li class="ln-row" data-g="${g.id}">
           <span class="ln-icon" aria-hidden="true">LINE</span>
           <div class="ln-main"><strong>${esc(g.label || 'กลุ่ม')}</strong>
-            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${!g.watchers ? ' · ทุกการ์ด' : g.watchers.length + (g.numbers ? 1 : 0) ? ` · การ์ด ${g.watchers.length + (g.numbers ? 1 : 0)} ใบ` : ' · ยังไม่ได้เลือกการ์ด'}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
+            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${!g.watchers ? ` · ทุกการ์ด${g.numbers ? ' + ตัวเลขเมื่อวาน' : ''}` : g.watchers.length + (g.numbers ? 1 : 0) ? ` · การ์ด ${g.watchers.length + (g.numbers ? 1 : 0)} ใบ` : ''}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
+          ${Array.isArray(g.watchers) && !g.watchers.length && !g.numbers ? `<a class="btn small warn-btn" href="/v2/settings/line/${g.id}" data-pick="${g.id}">ยังไม่ส่งอะไร · เลือกการ์ด</a>` : ''}
           <div class="menu-wrap"><button type="button" class="btn ghost small ln-more" aria-haspopup="menu" aria-expanded="false" aria-label="ตัวเลือกของกลุ่ม ${esc(g.label || '')}">⋯</button>
             <div class="menu" role="menu" hidden>
               <button role="menuitem" data-act="cards">ตั้งค่าการ์ดที่ส่ง</button>
@@ -643,6 +644,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
         </li>`).join('') || '<li class="empty">ยังไม่มีกลุ่ม กด "+ เพิ่มกลุ่ม" เพื่อเริ่ม</li>'}</ul>`;
     $('#ln-add', body).addEventListener('click', () => addGroup(body, v, bot));
     const on = $('#oa-on', body); if (on) on.addEventListener('click', () => connectOa(body));
+    body.querySelectorAll('[data-pick]').forEach((x) => x.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); ctx.go(`/v2/settings/line/${x.dataset.pick}`); }));
     const rk = $('#oa-keys', body); if (rk) rk.addEventListener('click', () => connectOa(body, true));
     const off = $('#oa-off', body); if (off) off.addEventListener('click', () => disconnectOa(body, v));
     const cp = $('#oa-copy', body);
@@ -683,7 +685,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
         if (a.dataset.act === 'cards') return ctx.go(`/v2/settings/line/${g.id}`);
         if (a.dataset.act === 'test') {
           a.disabled = true; a.textContent = 'กำลังส่ง…';
-          await api(base + '/test', { method: 'POST' });
+          try { await api(base + '/test', { method: 'POST' }); } catch (err) { a.disabled = false; a.textContent = 'ส่งข้อความทดสอบ'; throw err; }
           await renderLine(body, `ส่งข้อความทดสอบเข้า "${g.label}" แล้ว`);
           const bn = body.querySelector('.banner.info'); if (bn) { bn.tabIndex = -1; bn.scrollIntoView({ block: 'center' }); bn.focus({ preventScroll: true }); }
           return;
@@ -716,9 +718,10 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
     });
     // Check by itself every 4 s while the window is open, and at once when the person comes back from LINE.
     let done = false;
+    const myMsg = $('#ac-msg'); // this window's own status line: a later window gets a new one
     const check = async (quiet) => {
-      const msg = $('#ac-msg');
-      if (!msg || done) return;
+      const msg = myMsg;
+      if (!document.contains(msg) || done) return;
       try {
         const st = await api(`/api/line/companies/${ctx.companyId}/codes/${encodeURIComponent(code.code)}`);
         if (st.status === 'bound') { msg.textContent = `เชื่อมแล้ว${st.group && st.group.label ? `: ${st.group.label}` : ''}`; setTimeout(() => { ctx.closeModal(); if (st.group && st.group.id) ctx.go(`/v2/settings/line/${st.group.id}`); else renderLine(body, 'เพิ่มกลุ่มแล้ว เลือกการ์ดที่จะส่งได้ที่ปุ่ม ⋯ (ยังไม่ส่งการ์ดใดจนกว่าจะเลือก)'); }, 900); }
@@ -729,7 +732,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       } catch (e) { if (!quiet) msg.textContent = 'เช็กไม่สำเร็จ ลองใหม่'; }
     };
     $('#ac-check').addEventListener('click', () => check(false));
-    const timer = setInterval(() => { if (!$('#ac-msg') || done) { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); return; } check(true); }, 4000);
+    const timer = setInterval(() => { if (!document.contains(myMsg) || done) { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); return; } check(true); }, 4000);
     const onVis = () => { if (document.visibilityState === 'visible') check(true); };
     document.addEventListener('visibilitychange', onVis);
   }
