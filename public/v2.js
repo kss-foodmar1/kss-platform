@@ -46,7 +46,11 @@
     const res = await fetch(url, { credentials: 'same-origin', headers: opts.body ? { 'Content-Type': 'application/json' } : {}, ...opts, body: opts.body ? JSON.stringify(opts.body) : undefined });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) { showLogin(); throw new Error('ต้องเข้าสู่ระบบ'); }
-    if (!res.ok) throw new Error(data.error || 'เกิดข้อผิดพลาด ' + res.status);
+    if (!res.ok) {
+      const e = new Error(data.error || (res.status >= 500 ? 'ระบบขัดข้องชั่วคราว' : 'ทำรายการไม่สำเร็จ'));
+      e.status = res.status;
+      throw e;
+    }
     return data;
   }
 
@@ -99,6 +103,14 @@
     } catch { /* lists stay at "all" */ }
   }
 
+  // An error box with what to do next and a retry button (review: no raw system messages).
+  function errorBox(el, err, retry) {
+    const offline = !navigator.onLine;
+    const msg = offline ? 'ไม่มีอินเทอร์เน็ต ตรวจสอบการเชื่อมต่อแล้วลองใหม่' : err && err.status === 403 ? 'บัญชีนี้ไม่มีสิทธิ์ทำรายการนี้' : `โหลดข้อมูลไม่สำเร็จ (${(err && err.message) || 'ไม่ทราบสาเหตุ'}) ลองใหม่ ถ้ายังไม่ได้ แจ้งทีม KSS`;
+    el.innerHTML = `<div class="errbox" role="alert"><p>${esc(msg)}</p>${retry ? '<button type="button" class="btn small">ลองใหม่</button>' : ''}</div>`;
+    if (retry) el.querySelector('button').addEventListener('click', retry);
+  }
+
   // ---------- charts ----------
   const PALETTE = () => {
     const cs = getComputedStyle(document.documentElement);
@@ -110,7 +122,7 @@
   function chartCard(reportId, ch, opts = {}) {
     const card = document.createElement('article');
     card.className = 'card' + (ch.type === 'kpi' || ch.type === 'groupbar' || opts.wide ? ' wide' : '');
-    const unitLabel = ch.unit === 'docs' ? 'จำนวนใบ' : ch.unit === 'pct' ? 'เปอร์เซ็นต์' : ch.unit === 'index' ? 'ดัชนี' : (opts.vat || 'ก่อน VAT');
+    const unitLabel = ch.unit === 'docs' ? 'จำนวนใบ' : ch.unit === 'pct' ? 'เปอร์เซ็นต์' : ch.unit === 'index' ? 'ดัชนี' : (ch.vat || opts.vat || 'ก่อน VAT');
     card.innerHTML = `
       <div class="card-head">
         <div><h3>${esc(ch.title)}</h3><div class="card-sub">${esc(opts.reportTitle ? opts.reportTitle + ' · ' : '')}${esc(unitLabel)}</div></div>
@@ -132,14 +144,22 @@
     drawChart($('.chart-body', card), reportId, ch);
     const foot = $('.card-foot', card);
     if (ch.more) foot.insertAdjacentHTML('beforeend', `<span>และอีก ${NF0.format(ch.more.count)} รายการ${ch.more.value ? ' รวม ' + fmt(ch.more.value, ch.unit) : ''}</span>`);
-    if (ch.drill && hasData(ch)) foot.insertAdjacentHTML('beforeend', '<span>คลิกที่กราฟเพื่อดูรายการ</span>');
+    if (ch.drill && hasData(ch)) foot.insertAdjacentHTML('beforeend', '<span>แตะหรือคลิกที่กราฟเพื่อดูรายการ</span>');
+    // The same drill-through without a mouse: one button per bar / slice / point.
+    if (ch.drill && hasData(ch) && ch.labels && ch.labels.length) {
+      const det = document.createElement('details');
+      det.className = 'drill-list';
+      det.innerHTML = `<summary>ดูเป็นรายการ</summary><ul>${ch.labels.map((l, i) => `<li><button type="button" class="linkbtn" data-i="${i}">${esc(ch.time ? dayLabel(l) : l)}</button> <span class="muted">${esc(fmt(ch.values[i], ch.unit))}</span></li>`).join('')}</ul>`;
+      det.addEventListener('click', (e) => { const b = e.target.closest('[data-i]'); if (!b) return; const i = Number(b.dataset.i); openDrill(reportId, ch, ch.keys ? ch.keys[i] : ch.labels[i], ch.time ? dayLabel(ch.labels[i]) : ch.labels[i]); });
+      card.insertBefore(det, foot);
+    }
     if (opts.link) foot.insertAdjacentHTML('beforeend', `<a href="/v2/reports/${esc(reportId)}" data-link>เปิดรายงาน</a>`);
     return card;
   }
   const hasData = (ch) => (ch.type === 'kpi' ? ch.count > 0 : ch.type === 'groupbar' ? (ch.labels || []).length > 0 : (ch.values || []).some((v) => v));
 
   function drawChart(box, reportId, ch) {
-    if (ch.error) { box.innerHTML = `<p class="empty">คำนวณกราฟนี้ไม่ได้: ${esc(ch.error)}</p>`; return; }
+    if (ch.error) { box.innerHTML = '<p class="empty">กราฟนี้คำนวณไม่สำเร็จ ลองเปลี่ยนช่วงเวลา หรือแจ้งทีม KSS</p>'; return; }
     if (!hasData(ch)) { box.innerHTML = '<p class="empty">ไม่มีข้อมูลในช่วงนี้</p>'; return; }
     if (ch.type === 'kpi') {
       const chg = ch.change_pct != null ? `<span class="chg ${ch.change_pct >= 0 ? 'up' : 'down'}">${ch.change_pct >= 0 ? '▲' : '▼'} ${NF2.format(Math.abs(ch.change_pct))}% เทียบช่วงก่อนหน้า</span>` : '';
@@ -153,7 +173,8 @@
     }
     if (!window.Chart) { box.innerHTML = '<p class="empty">โหลดไลบรารีกราฟไม่สำเร็จ ลองรีเฟรชหน้า</p>'; return; }
     const tall = ch.type === 'hbar' && (ch.labels || []).length > 10;
-    box.innerHTML = `<div class="chart-box${tall ? ' tall' : ''}"><canvas role="img" aria-label="${esc(ch.title)}"></canvas></div>`;
+    const top3 = (ch.labels || []).slice(0, 3).map((l, i) => `${ch.time ? dayLabel(l) : l} ${fmt(ch.values ? ch.values[i] : 0, ch.unit)}`).join(', ');
+    box.innerHTML = `<div class="chart-box${tall ? ' tall' : ''}"><canvas role="img" aria-label="${esc(ch.title)}: ${esc(top3)}${(ch.labels || []).length > 3 ? ' และอื่นๆ' : ''}"></canvas></div>`;
     if (tall) $('.chart-box', box).style.minHeight = Math.max(360, ch.labels.length * 26) + 'px';
     const pal = PALETTE();
     const grid = { color: getComputedStyle(document.documentElement).getPropertyValue('--line').trim() };
@@ -167,15 +188,15 @@
     if (ch.type === 'doughnut') {
       const many = ['#2f6fb0', '#d9822b', '#3a9a6b', '#8a5cc2', '#c2415b', '#7a8b99', '#b5a23c'];
       cfg = { type: 'doughnut', data: { labels: ch.labels, datasets: [{ data: ch.values, backgroundColor: many, borderWidth: 0 }] },
-        options: { plugins: { legend: { position: 'right', labels: { color: ink(), font: { family: 'IBM Plex Sans Thai' } } }, tooltip: { callbacks: { label: tip } } }, cutout: '58%' } };
+        options: { plugins: { legend: { position: box.clientWidth < 520 ? 'bottom' : 'right', labels: { color: ink(), font: { family: 'IBM Plex Sans Thai' } } }, tooltip: { callbacks: { label: tip } } }, cutout: '58%' } };
     } else if (ch.type === 'line') {
       cfg = { type: 'line', data: { labels: ch.labels.map(dayLabel), datasets: [{ data: ch.values, borderColor: pal[0], backgroundColor: pal[0] + '22', fill: true, tension: 0.3, pointRadius: ch.labels.length > 45 ? 0 : 3, borderWidth: 2 }] },
         options: { plugins: { legend: { display: false }, tooltip: { callbacks: { label: tip } } }, scales: { x: { grid: { display: false }, ticks: { ...tick, maxTicksLimit: 10 } }, y: { grid, ticks: { ...tick, callback: (v) => short(v, ch.unit) }, beginAtZero: ch.unit !== 'index' } } } };
     } else if (ch.type === 'groupbar') {
-      cfg = { type: 'bar', data: { labels: ch.labels.map(dayLabel), datasets: ch.datasets.map((d, i) => ({ label: d.label, data: d.values, backgroundColor: pal[i % 4], borderRadius: 3, categoryPercentage: 0.8, barPercentage: 0.95 })) },
+      cfg = { type: 'bar', data: { labels: ch.labels.map((l, i) => dayLabel(l) + (ch.partial && ch.partial[i] ? ' *' : '')), datasets: ch.datasets.map((d, i) => ({ label: d.label, data: d.values, backgroundColor: pal[i % 4], borderRadius: 3, categoryPercentage: 0.8, barPercentage: 0.95 })) },
         options: { plugins: { legend: { position: 'bottom', labels: { color: ink(), font: { family: 'IBM Plex Sans Thai' } } }, tooltip: { callbacks: { label: tip } } }, scales: { x: { grid: { display: false }, ticks: tick }, y: { grid, ticks: { ...tick, callback: (v) => short(v, ch.unit) } } } } };
     } else {
-      cfg = { type: 'bar', data: { labels: ch.labels, datasets: [{ data: ch.values, backgroundColor: ch.values.map((v) => (v < 0 ? pal[1] : pal[0])), borderRadius: 3, maxBarThickness: 28 }] },
+      cfg = { type: 'bar', data: { labels: ch.labels, datasets: [{ data: ch.values, backgroundColor: ch.values.map((v, i) => (v < 0 || (ch.marks && ch.marks[i]) ? pal[1] : pal[0])), borderRadius: 3, maxBarThickness: 28 }] },
         options: { indexAxis: 'y', plugins: { legend: { display: false }, tooltip: { callbacks: { label: tip } } },
           scales: { x: { grid, beginAtZero: true, ticks: { ...tick, precision: ch.unit === 'docs' ? 0 : undefined, callback: (v) => short(v, ch.unit) } }, y: { grid: { display: false }, ticks: { ...tick, autoSkip: false, callback(v) { const l = this.getLabelForValue(v); return l.length > 28 ? l.slice(0, 27) + '…' : l; } } } } } };
     }
@@ -204,7 +225,7 @@
       $('#modal-body').innerHTML = '';
       $('#modal-body').appendChild(tableView(d, (patch) => { Object.assign(st, patch); load(); }));
     };
-    load().catch((e) => { $('#modal-body').innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+    load().catch((e) => errorBox($('#modal-body'), e, () => openDrill(reportId, ch, label, shown)));
   }
   let lastFocus = null;
   function openModal(title, html) {
@@ -212,9 +233,19 @@
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = html;
     $('#modal').hidden = false;
+    $('#app').inert = true;
     $('#modal-close').focus();
   }
-  function closeModal() { $('#modal').hidden = true; if (lastFocus) lastFocus.focus(); }
+  function closeModal() { $('#modal').hidden = true; $('#app').inert = false; if (lastFocus && document.contains(lastFocus)) lastFocus.focus(); }
+  // Tab stays inside the popup while it is open.
+  $('#modal').addEventListener('keydown', (e) => {
+    if (e.key !== 'Tab') return;
+    const f = [...$('#modal').querySelectorAll('button, [href], input, select, textarea, summary, [tabindex]:not([tabindex="-1"])')].filter((x) => !x.disabled && x.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
 
   // ---------- table ----------
   function cell(v, kind) {
@@ -296,7 +327,7 @@
       });
       body.appendChild(grid);
     };
-    load().catch((e) => { $('#rbody').innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+    load().catch((e) => errorBox($('#rbody'), e, () => pageReport(id)));
   }
 
   function valueFlowView(body, rep) {
@@ -309,11 +340,36 @@
     const rows = ch.table || [];
     if (!rows.length) return;
     const line = (label, fn) => `<tr><th scope="row">${esc(label)}</th>${rows.map((r) => `<td class="num">${esc(fn(r))}</td>`).join('')}</tr>`;
-    body.insertAdjacentHTML('beforeend', `<div class="tablewrap" style="margin-top:16px"><table class="flowtable"><thead><tr><th></th>${rows.map((r) => `<th class="num">${esc(dayLabel(r.month))}</th>`).join('')}</tr></thead><tbody>
+    if (rows.some((r) => r.partial)) body.insertAdjacentHTML('beforeend', `<p class="card-note">* ${esc(rows.filter((r) => r.partial).map((r) => `${dayLabel(r.month)}: ${r.partial}`).join(' · '))}</p>`);
+    body.insertAdjacentHTML('beforeend', `<div class="tablewrap" style="margin-top:16px"><table class="flowtable"><thead><tr><th></th>${rows.map((r) => `<th class="num">${esc(dayLabel(r.month))}${r.partial ? ' *' : ''}</th>`).join('')}</tr></thead><tbody>
       ${line('สาขาซื้อของ % ของยอดขาย', (r) => (r.buy_pct == null ? '–' : NF2.format(r.buy_pct) + '%'))}
       ${line('ซื้อตรงจากซัพพลายเออร์', (r) => fmt(r.direct, 'baht'))}
       ${line('ส่วนต่างครัวกลาง', (r) => fmt(r.ck_margin, 'baht'))}
     </tbody></table></div><p class="card-note" style="margin-top:8px">ส่วนต่างครัวกลาง = สาขาซื้อจากครัวกลาง − ครัวกลางซื้อเข้า ในเดือนเดียวกัน (ไม่คิดสต็อกยกมา)</p>`);
+    kitchenSettings(body, rep);
+  }
+
+  // Which outlets are the kitchen / warehouse and which suppliers are the company itself.
+  // Everyone sees the lists in use; KSS staff can correct them.
+  async function kitchenSettings(body, rep) {
+    const box = document.createElement('section');
+    box.className = 'card';
+    box.style.marginTop = '16px';
+    body.appendChild(box);
+    let st;
+    try { st = await api('/api/v2/settings'); } catch (e) { errorBox(box, e, () => { box.remove(); kitchenSettings(body, rep); }); return; }
+    const list = (items, sel, name) => items.map((x) => `<label class="chk"><input type="checkbox" name="${name}" value="${esc(x)}" ${sel.includes(x) ? 'checked' : ''} ${st.can_edit ? '' : 'disabled'}> ${esc(x)}</label>`).join('');
+    box.innerHTML = `<div class="card-head"><div><h3>ระบบแยกครัวกลางกับสาขาอย่างไร</h3><div class="card-sub">${st.guessed.kitchen || st.guessed.internal ? 'ระบบเดาจากข้อมูล FMH' : 'ทีม KSS ตั้งค่าไว้แล้ว'}${st.can_edit ? ' · ทีม KSS แก้ได้' : ''}</div></div></div>
+      <form id="ks-form"><fieldset><legend>Outlet ที่เป็นครัวกลาง / คลัง</legend><div class="chks">${list(st.outlets, st.kitchen, 'k')}</div></fieldset>
+      <fieldset><legend>ซัพพลายเออร์ที่เป็นบริษัทเอง (สาขาซื้อจากครัวกลาง)</legend><div class="chks">${list(st.suppliers, st.internal, 'i')}</div></fieldset>
+      ${st.can_edit ? '<div class="edit-bar"><button class="btn primary small" type="submit">บันทึก</button><span id="ks-msg" class="muted" role="status"></span></div>' : ''}</form>`;
+    if (!st.can_edit) return;
+    $('#ks-form', box).addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pick = (n) => [...box.querySelectorAll(`input[name="${n}"]:checked`)].map((x) => x.value);
+      try { await api('/api/v2/settings', { method: 'PUT', body: { kitchen: pick('k'), internal: pick('i') } }); $('#ks-msg', box).textContent = 'บันทึกแล้ว กำลังคำนวณใหม่…'; setTimeout(() => pageReport('value-flow'), 600); }
+      catch (err) { $('#ks-msg', box).textContent = 'บันทึกไม่สำเร็จ ลองใหม่'; }
+    });
   }
 
   async function reportTable(id) {
@@ -346,7 +402,7 @@
       } catch (e) { alertMsg(e.message); }
       btn.disabled = false; btn.textContent = 'ส่งออก CSV';
     });
-    load().catch((e) => { $('#tview').innerHTML = `<p class="err">${esc(e.message)}</p>`; });
+    load().catch((e) => errorBox($('#tview'), e, () => reportTable(id)));
   }
   function alertMsg(m) { openModal('แจ้งเตือน', `<p>${esc(m)}</p>`); }
 
@@ -371,13 +427,21 @@
     on('#d-new', async () => { const n = await api('/api/v2/dashboards', { method: 'POST', body: { name: 'แดชบอร์ดใหม่', items: [] } }); editing = true; history.pushState(null, '', '/v2/dashboards/' + n.id); route(); });
     on('#d-rename', () => renameDash(cur));
     on('#d-del', () => confirmBox(`ลบแดชบอร์ด "${cur.name}"? รายงานไม่ถูกลบ`, async () => { await api('/api/v2/dashboards/' + cur.id, { method: 'DELETE' }); editing = false; history.pushState(null, '', '/v2/dashboards'); route(); }));
-    on('#d-add', () => pickReports(cur));
+    state.curDash = cur;
+    on('#d-add', () => (drawerOpen() ? closeDrawer() : openDrawer(cur)));
+    if (!editing && drawerOpen()) closeDrawer();
     await renderDashGrid(cur);
+    if (editing && !cur.items.length && !drawerOpen()) openDrawer(cur);
   }
 
   async function renderDashGrid(cur) {
     const grid = $('#dgrid');
-    if (!cur.items.length) { grid.innerHTML = `<p class="empty" style="grid-column:1/-1">แดชบอร์ดนี้ยังไม่มีรายงาน${state.canEdit ? ' กด "จัดการแดชบอร์ด" แล้ว "+ เพิ่มรายงาน"' : ''}</p>`; return; }
+    if (!cur.items.length) {
+      grid.innerHTML = `<p class="empty" style="grid-column:1/-1">แดชบอร์ดนี้ยังไม่มีรายงาน${state.canEdit ? (editing ? ' เลือกจากแผงด้านขวา กด + หรือลากมาวางที่นี่' : ' กด "จัดการแดชบอร์ด" แล้ว "+ เพิ่มรายงาน"') : ''}</p>`;
+      if (editing) dragGrid(cur, grid);
+      if (drawerOpen()) refreshDrawer(cur);
+      return;
+    }
     grid.innerHTML = '<p class="muted" style="grid-column:1/-1">กำลังโหลด…</p>';
     // One request per (report, grain) pair the dashboard uses.
     const need = new Map();
@@ -405,10 +469,148 @@
         const mk = (label, aria, fn) => { const b = document.createElement('button'); b.className = 'btn ghost small'; b.textContent = label; b.setAttribute('aria-label', aria); b.addEventListener('click', fn); return b; };
         if (idx > 0) tools.push(mk('↑', 'เลื่อนขึ้น', () => move(cur, idx, -1)));
         if (idx < cur.items.length - 1) tools.push(mk('↓', 'เลื่อนลง', () => move(cur, idx, 1)));
+        if (ch.type !== 'kpi' && ch.type !== 'groupbar') tools.push(mk(it.wide ? 'แคบ' : 'กว้าง', it.wide ? 'ทำให้กราฟแคบลง' : 'ทำให้กราฟเต็มแถว', () => saveItems(cur, cur.items.map((x, i) => (i === idx ? { ...x, wide: !x.wide } : x)))));
         tools.push(mk('ลบ', 'เอาออกจากแดชบอร์ด', () => saveItems(cur, cur.items.filter((_, i) => i !== idx))));
       }
-      grid.appendChild(chartCard(it.report, ch, { vat: rep.vat, reportTitle: meta ? meta.title : '', link: true, tools, reload: () => renderDashGrid(cur) }));
+      const card = chartCard(it.report, ch, { vat: rep.vat, reportTitle: meta ? meta.title : '', link: true, tools, wide: it.wide, reload: () => renderDashGrid(cur) });
+      card.dataset.idx = idx;
+      if (editing) { card.draggable = true; card.classList.add('editing'); card.setAttribute('aria-roledescription', 'กราฟที่ลากจัดลำดับได้'); }
+      if (state.flash === `${it.report}|${it.chart}`) { card.classList.add('flash'); setTimeout(() => card.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50); }
+      grid.appendChild(card);
     });
+    state.flash = null;
+    if (editing) dragGrid(cur, grid);
+    if (drawerOpen()) refreshDrawer(cur);
+  }
+
+  // ---------- drag: reorder cards, or drop a chart from the panel at a spot ----------
+  function dragGrid(cur, grid) {
+    // Listeners once per grid element (renderDashGrid runs again after every change); they read the current dashboard.
+    grid.dragCur = cur;
+    if (grid.dragWired) return;
+    grid.dragWired = true;
+    cur = new Proxy({}, { get: (_, k) => grid.dragCur[k], set: (_, k, v) => { grid.dragCur[k] = v; return true; } });
+    let from = null;
+    grid.addEventListener('dragstart', (e) => {
+      const c = e.target.closest('.card[data-idx]');
+      if (!c) return;
+      from = Number(c.dataset.idx);
+      e.dataTransfer.setData('text/plain', 'move:' + from);
+      e.dataTransfer.effectAllowed = 'move';
+      c.classList.add('dragging');
+    });
+    grid.addEventListener('dragend', (e) => { const c = e.target.closest('.card'); if (c) c.classList.remove('dragging'); from = null; });
+    grid.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      grid.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before'));
+      const t = e.target.closest('.card[data-idx]');
+      if (t) t.classList.add('drop-before');
+      grid.classList.toggle('drop-end', !t);
+    });
+    grid.addEventListener('dragleave', (e) => { if (!grid.contains(e.relatedTarget)) { grid.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before')); grid.classList.remove('drop-end'); } });
+    grid.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const t = e.target.closest('.card[data-idx]');
+      const at = t ? Number(t.dataset.idx) : cur.items.length;
+      grid.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before'));
+      grid.classList.remove('drop-end');
+      const data = e.dataTransfer.getData('text/plain');
+      if (data.startsWith('move:')) {
+        const i = Number(data.slice(5));
+        if (i === at || i + 1 === at) return;
+        const a = [...cur.items];
+        const [x] = a.splice(i, 1);
+        a.splice(at > i ? at - 1 : at, 0, x);
+        saveItems(cur, a);
+      } else if (data.startsWith('add:')) {
+        const [report, chart] = data.slice(4).split('|');
+        addChart(cur, report, chart, at);
+      }
+    });
+  }
+  async function addChart(cur, report, chart, at = cur.items.length) {
+    if (cur.items.some((i) => i.report === report && i.chart === chart)) return;
+    const a = [...cur.items];
+    a.splice(at, 0, { report, chart });
+    state.flash = `${report}|${chart}`;
+    try { await saveItems(cur, a); }
+    catch (e) { state.flash = null; announce('เพิ่มกราฟไม่สำเร็จ ลองใหม่'); return; }
+    announce('เพิ่มกราฟแล้ว');
+  }
+  function announce(t) { const el = $('#live'); if (el) { el.textContent = ''; setTimeout(() => { el.textContent = t; }, 30); } }
+
+  // ---------- "เพิ่มรายงาน" panel (HubSpot-style): stays beside the dashboard ----------
+  const drawerOpen = () => !$('#drawer').hidden;
+  const previewCache = new Map();
+  let drawerState = { q: '', cat: 'all', view: store.get('drawer_view', 'list') };
+  function openDrawer(cur) {
+    $('#drawer').hidden = false;
+    document.body.classList.add('with-drawer');
+    refreshDrawer(cur);
+    $('#dr-q').focus();
+  }
+  function closeDrawer() {
+    $('#drawer').hidden = true;
+    document.body.classList.remove('with-drawer');
+    const b = $('#d-add'); if (b) b.focus();
+  }
+  function refreshDrawer(cur) {
+    const d = $('#drawer');
+    const has = (r, c) => cur.items.some((i) => i.report === r && i.chart === c);
+    const q = drawerState.q.trim().toLowerCase();
+    const cats = state.catalog.filter((c) => drawerState.cat === 'all' || c.id === drawerState.cat);
+    const items = cats.flatMap((cat) => cat.reports.flatMap((r) => r.charts.map((c) => ({ cat, r, c })))).filter(({ r, c }) => !q || (c.title + ' ' + r.title + ' ' + r.th).toLowerCase().includes(q));
+    $('#dr-list', d).className = 'dr-list ' + drawerState.view;
+    $('#dr-count', d).textContent = `${items.length} กราฟ`;
+    d.querySelectorAll('[data-cat]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.cat === drawerState.cat)));
+    d.querySelectorAll('[data-view]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.view === drawerState.view)));
+    $('#dr-list', d).innerHTML = items.map(({ r, c }) => `
+      <li class="dr-item" draggable="${!has(r.id, c.id)}" data-key="${esc(r.id)}|${esc(c.id)}">
+        ${drawerState.view === 'grid' ? `<div class="dr-prev" data-prev="${esc(r.id)}|${esc(c.id)}"><span class="muted">กำลังโหลดภาพตัวอย่าง…</span></div>` : `<span class="dr-icon" aria-hidden="true">${TYPE_ICON[c.type] || '▦'}</span>`}
+        <div class="dr-text"><strong>${esc(c.title)}</strong><span>${esc(r.title)}</span></div>
+        ${has(r.id, c.id) ? '<span class="added">เพิ่มแล้ว</span>' : `<button type="button" class="btn small dr-add" data-add="${esc(r.id)}|${esc(c.id)}" aria-label="เพิ่ม ${esc(c.title)}">+</button>`}
+      </li>`).join('') || '<li class="empty">ไม่พบกราฟที่ตรงกับคำค้น</li>';
+    if (drawerState.view === 'grid') drawPreviews(d);
+  }
+  const TYPE_ICON = { hbar: '▤', line: '⌇', doughnut: '◔', kpi: '#', groupbar: '▥' };
+  async function drawPreviews(d) {
+    for (const el of d.querySelectorAll('[data-prev]')) {
+      const [report, chart] = el.dataset.prev.split('|');
+      const key = report + '|' + query();
+      try {
+        if (!previewCache.has(key)) previewCache.set(key, api(`/api/v2/reports/${report}?${query()}`));
+        const rep = await previewCache.get(key);
+        const ch = rep.charts.find((x) => x.id === chart);
+        if (!ch || !hasData(ch)) { el.innerHTML = '<span class="muted">ไม่มีข้อมูลในช่วงนี้</span>'; continue; }
+        el.innerHTML = '';
+        drawPreview(el, ch);
+      } catch { el.innerHTML = '<span class="muted">ดูตัวอย่างไม่ได้</span>'; }
+    }
+  }
+  function drawPreview(el, ch) {
+    if (ch.type === 'kpi') { el.innerHTML = `<span class="kpi-mini">${esc(fmt(ch.value, 'baht'))}</span>`; return; }
+    if (!window.Chart) return;
+    const c = document.createElement('canvas');
+    c.setAttribute('aria-hidden', 'true');
+    el.appendChild(c);
+    const pal = PALETTE();
+    const n = Math.min(6, (ch.labels || []).length);
+    const type = ch.type === 'hbar' || ch.type === 'groupbar' ? 'bar' : ch.type;
+    const data = ch.type === 'groupbar' ? { labels: ch.labels, datasets: ch.datasets.map((x, i) => ({ data: x.values, backgroundColor: pal[i % 4] })) }
+      : { labels: ch.labels.slice(0, ch.type === 'line' ? undefined : n), datasets: [{ data: ch.values.slice(0, ch.type === 'line' ? undefined : n), backgroundColor: ch.type === 'doughnut' ? ['#2f6fb0', '#d9822b', '#3a9a6b', '#8a5cc2', '#c2415b', '#7a8b99'] : pal[0], borderColor: pal[0], pointRadius: 0, fill: ch.type === 'line', borderWidth: 2 }] };
+    state.charts.push(new Chart(c, { type, data, options: { indexAxis: ch.type === 'hbar' ? 'y' : 'x', animation: false, responsive: true, maintainAspectRatio: false, events: [], plugins: { legend: { display: false }, tooltip: { enabled: false } }, scales: type === 'doughnut' ? {} : { x: { display: false }, y: { display: false } } } }));
+  }
+  function wireDrawer() {
+    const d = $('#drawer');
+    $('#dr-close', d).addEventListener('click', closeDrawer);
+    $('#dr-q', d).addEventListener('input', (e) => { drawerState.q = e.target.value; refreshDrawer(state.curDash); });
+    d.addEventListener('click', (e) => {
+      const cat = e.target.closest('[data-cat]'); if (cat) { drawerState.cat = cat.dataset.cat; refreshDrawer(state.curDash); return; }
+      const v = e.target.closest('[data-view]'); if (v) { drawerState.view = v.dataset.view; store.set('drawer_view', v.dataset.view); refreshDrawer(state.curDash); return; }
+      const add = e.target.closest('[data-add]'); if (add) { add.disabled = true; const [report, chart] = add.dataset.add.split('|'); addChart(state.curDash, report, chart); }
+    });
+    d.addEventListener('dragstart', (e) => { const it = e.target.closest('.dr-item[data-key]'); if (!it) return; e.dataTransfer.setData('text/plain', 'add:' + it.dataset.key); e.dataTransfer.effectAllowed = 'copy'; });
+    d.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeDrawer(); });
   }
   async function saveItems(cur, items) {
     const out = await api('/api/v2/dashboards/' + cur.id, { method: 'PUT', body: { items } });
@@ -431,24 +633,6 @@
     $('#cf-no').addEventListener('click', closeModal);
     $('#cf-yes').addEventListener('click', async () => { closeModal(); await fn(); });
   }
-  function pickReports(cur) {
-    const has = (r, c) => cur.items.some((i) => i.report === r && i.chart === c);
-    const render = () => state.catalog.map((cat) => `<section><h3>${esc(cat.label)} · ${esc(cat.th)}</h3>${cat.reports.map((r) => r.charts.map((c) => `
-      <div class="pick-row"><span>${esc(c.title)}<br><span class="muted" style="font-size:12px">${esc(r.title)}</span></span>
-      ${has(r.id, c.id) ? '<span class="added">เพิ่มแล้ว</span>' : `<button class="btn small" data-add="${esc(r.id)}|${esc(c.id)}">เพิ่ม</button>`}</div>`).join('')).join('')}</section>`).join('');
-    openModal('เพิ่มรายงานเข้าแดชบอร์ด', `<div class="picker">${render()}</div>`);
-    $('#modal-body').addEventListener('click', async function onAdd(e) {
-      const b = e.target.closest('[data-add]');
-      if (!b) return;
-      const [report, chart] = b.dataset.add.split('|');
-      b.disabled = true;
-      const out = await api('/api/v2/dashboards/' + cur.id, { method: 'PUT', body: { items: cur.items.concat([{ report, chart }]) } });
-      cur.items = out.items;
-      b.outerHTML = '<span class="added">เพิ่มแล้ว</span>';
-      renderDashGrid(cur);
-    });
-  }
-
   // ---------- router ----------
   async function route() {
     const p = location.pathname.replace(/\/+$/, '');
@@ -459,7 +643,7 @@
       else if ((m = p.match(/^\/v2\/dashboards\/(\d+)$/))) await pageDashboards(m[1]);
       else await pageDashboards(null);
     } catch (e) {
-      main().innerHTML = `<p class="err">${esc(e.message)}</p>`;
+      errorBox(main(), e, route);
     }
   }
   document.addEventListener('click', (e) => {
@@ -487,6 +671,7 @@
   });
   $('#logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/v2'; });
   $('#modal-close').addEventListener('click', closeModal);
+  wireDrawer();
   $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
   $('#f-range').addEventListener('change', (e) => { if (e.target.value === 'custom') { state.filters.range = 'custom'; syncFilterUi(); $('#f-start').focus(); return; } setFilter({ range: e.target.value }); });

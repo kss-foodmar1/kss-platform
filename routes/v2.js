@@ -54,6 +54,18 @@ router.get('/reports/:id/drill/:chart', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// ---------- kitchen / internal lists (value flow, kitchen bars) ----------
+router.get('/settings', wrap(async (req, res) => {
+  const cid = companyOf(req, res); if (!cid) return;
+  res.json({ ...(await V2.classification(cid)), can_edit: isSuperadmin(req.user) });
+}));
+router.put('/settings', wrap(async (req, res) => {
+  const cid = companyOf(req, res); if (!cid) return;
+  if (!isSuperadmin(req.user)) return res.status(403).json({ error: 'เฉพาะทีม KSS ที่ตั้งค่านี้ได้' });
+  const b = req.body || {};
+  res.json(await V2.saveClassification(cid, { kitchen: b.kitchen === undefined ? null : b.kitchen, internal: b.internal === undefined ? null : b.internal }));
+}));
+
 // ---------- dashboards ----------
 // The starter dashboard a company gets on its first visit (Notion item 41.8:
 // Claude decides): the purchasing and branch-receiving charts people use daily.

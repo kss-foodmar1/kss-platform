@@ -733,3 +733,12 @@ CREATE TABLE IF NOT EXISTS v2_boards (
   INDEX (company_id),
   FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Dashboard 2.0: which outlets are the central kitchen / warehouse and which
+-- suppliers are the company itself, set by KSS when the guess is wrong (NULL = guess).
+CREATE TABLE IF NOT EXISTS v2_settings (
+  company_id INT PRIMARY KEY,
+  kitchen_json TEXT NULL,
+  internal_json TEXT NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) DEFAULT CHARSET=utf8mb4;

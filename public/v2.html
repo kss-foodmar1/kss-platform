@@ -73,6 +73,22 @@
   <main id="main" tabindex="-1"></main>
 </div>
 
+<aside id="drawer" class="drawer" hidden aria-labelledby="dr-title">
+  <div class="dr-head">
+    <h2 id="dr-title">เพิ่มรายงาน</h2>
+    <button id="dr-close" class="btn ghost small" type="button">ปิด</button>
+  </div>
+  <p class="muted dr-hint">กด + หรือลากกราฟไปวางบนแดชบอร์ด</p>
+  <input id="dr-q" type="search" placeholder="ค้นหากราฟหรือรายงาน" aria-label="ค้นหากราฟหรือรายงาน">
+  <div class="dr-bar">
+    <div class="seg" role="group" aria-label="หมวด"><button type="button" data-cat="all">ทั้งหมด</button><button type="button" data-cat="purchase">Purchase</button><button type="button" data-cat="sales">Sales</button><button type="button" data-cat="order">Order</button></div>
+    <div class="seg" role="group" aria-label="มุมมอง"><button type="button" data-view="list" aria-label="แบบรายการ">☰</button><button type="button" data-view="grid" aria-label="แบบภาพตัวอย่าง">▦</button></div>
+  </div>
+  <p id="dr-count" class="muted dr-count"></p>
+  <ul id="dr-list" class="dr-list"></ul>
+</aside>
+<p id="live" class="sr-only" role="status" aria-live="polite"></p>
+
 <div id="modal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
   <div class="modal-card">
     <div class="modal-head">

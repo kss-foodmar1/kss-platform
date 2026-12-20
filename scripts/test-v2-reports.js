@@ -15,7 +15,9 @@ check('cancelled wins', s({ order_status: 'CANCELLED', do_number: 'D' }) === '�
 check('completed wins over missing GRN', s({ order_status: 'COMPLETED' }) === 'ปิดแล้ว');
 
 check('buyer is the customer outlet when FMH sends one', V2.buyerOf({ customer: 'PASTA AMA', customer_outlet: 'ศาลาแดง' }) === 'ศาลาแดง');
-check('buyer falls back to customer', V2.buyerOf({ customer: 'สาขา สยาม' }) === 'สาขา สยาม');
+check('buyer with no outlet says so', V2.buyerOf({ customer: 'PASTA AMA' }) === 'PASTA AMA (ไม่ระบุสาขา)');
+check('no DO, past the delivery date: waiting for the branch', s({ order_status: 'APPROVED', requested_delivery_date: '2026-12-10' }, '2026-12-19').includes('Awaiting GRN'));
+check('no DO, delivery date still ahead: waiting for delivery', s({ order_status: 'APPROVED', requested_delivery_date: '2026-12-25' }, '2026-12-19').includes('Awaiting DO'));
 
 // FMH's previous price crosses suppliers; ours must not.
 const rows = [
