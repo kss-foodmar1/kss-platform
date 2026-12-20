@@ -54,6 +54,18 @@ router.get('/reports/:id/drill/:chart', wrap(async (req, res) => {
   res.json(out);
 }));
 
+// ---------- company facts for the settings page (read only) ----------
+router.get('/company', wrap(async (req, res) => {
+  const cid = companyOf(req, res); if (!cid) return;
+  const [[c]] = await pool.query(`SELECT name, company_code, data_source, auto_sync_mode, fmh_api_key_enc IS NOT NULL AS fmh FROM companies WHERE id = ?`, [cid]);
+  if (!c) return res.status(404).json({ error: 'ไม่พบบริษัทนี้' });
+  const [[s]] = await pool.query(`SELECT MAX(synced_at) AS last FROM fmh_report_cache WHERE company_id = ?`, [cid]);
+  const { quota } = await require('../lib/fmhCache').estimatePulls(cid, []).catch(() => ({ quota: null }));
+  let lineReady = false;
+  try { const bots = await require('../lib/line').bots.botsFor(cid); lineReady = bots.some((b) => require('../lib/line').bots.usable(b)); } catch { /* unknown */ }
+  res.json({ name: c.name, code: c.company_code, data_source: c.data_source, auto_sync_mode: c.auto_sync_mode, fmh_connected: !!c.fmh, last_sync: s && s.last, quota, line_ready: lineReady });
+}));
+
 // ---------- kitchen / internal lists (value flow, kitchen bars) ----------
 router.get('/settings', wrap(async (req, res) => {
   const cid = companyOf(req, res); if (!cid) return;

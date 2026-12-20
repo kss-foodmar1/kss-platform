@@ -633,21 +633,36 @@
     $('#cf-no').addEventListener('click', closeModal);
     $('#cf-yes').addEventListener('click', async () => { closeModal(); await fn(); });
   }
+  // ---------- settings (public/v2-settings.js) ----------
+  async function pageSettings(section) {
+    setNav('settings');
+    destroyCharts();
+    if (drawerOpen()) closeDrawer();
+    $('.filters').hidden = true;
+    await window.V2Settings.render(main(), {
+      companyId: state.companyId, companyName: state.companyName || state.user.company_name, userId: state.user.id,
+      isKss: state.user.role === 'kss_superadmin', isAdmin: state.user.role === 'kss_superadmin' || state.user.role === 'company_admin',
+      openModal, closeModal, errorBox, confirmBox,
+    }, section);
+  }
+
   // ---------- router ----------
   async function route() {
     const p = location.pathname.replace(/\/+$/, '');
+    $('.filters').hidden = false;
     try {
       let m;
       if ((m = p.match(/^\/v2\/reports\/([\w-]+)$/))) await pageReport(m[1]);
       else if (p === '/v2/reports') await pageReports();
       else if ((m = p.match(/^\/v2\/dashboards\/(\d+)$/))) await pageDashboards(m[1]);
+      else if ((m = p.match(/^\/v2\/settings(?:\/([\w-]+))?$/))) await pageSettings(m[1]);
       else await pageDashboards(null);
     } catch (e) {
       errorBox(main(), e, route);
     }
   }
   document.addEventListener('click', (e) => {
-    const a = e.target.closest('a[data-link], .nav a[data-nav="dashboards"], .nav a[data-nav="reports"]');
+    const a = e.target.closest('a[data-link], .nav a[data-nav]');
     if (!a || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
     history.pushState(null, '', a.getAttribute('href'));
@@ -698,8 +713,9 @@
         sel.innerHTML = list.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
         state.companyId = store.get('company', null) && list.some((c) => String(c.id) === String(store.get('company'))) ? store.get('company') : list[0] && list[0].id;
         sel.value = state.companyId;
+        state.companyName = sel.options[sel.selectedIndex] ? sel.options[sel.selectedIndex].text : '';
         sel.hidden = false;
-        sel.addEventListener('change', () => { state.companyId = sel.value; store.set('company', sel.value); state.filters.branch = ''; state.filters.supplier = ''; loadFilterLists(); route(); });
+        sel.addEventListener('change', () => { state.companyId = sel.value; state.companyName = sel.options[sel.selectedIndex].text; store.set('company', sel.value); state.filters.branch = ''; state.filters.supplier = ''; loadFilterLists(); route(); });
       } catch { /* no picker */ }
     } else {
       state.companyId = state.user.company_id;

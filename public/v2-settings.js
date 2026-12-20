@@ -1,0 +1,617 @@
+/* Dashboard 2.0 settings (Notion "KSS Dashboard 2.0" items 24-27, 37):
+   LINE groups and LINE cards, POS sales files with branch and menu matching,
+   users, and company information. The POS panels are the current app's
+   (public/admin.js), carried over as they are: users praised the matching.
+   Loaded by public/v2.html; public/v2.js calls V2Settings.render(). */
+(function () {
+  'use strict';
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const baht = (n) => '฿' + Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 0 });
+  const thDate = (iso) => (iso ? new Date(String(iso).slice(0, 10) + 'T00:00:00').toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: 'numeric' }) : '–');
+  const fmtDateTime = (iso) => (iso ? new Date(iso).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '–');
+  const POS_STATUS = { matched: 'จับคู่แล้ว', unmatched: 'ยังไม่จับคู่', ignored: 'ไม่คิดต้นทุน' };
+  let ctx = null;
+  // The current app's api(): body is already a JSON string.
+  async function api(url, opts = {}) {
+    const u = new URL(url, location.origin);
+    if (ctx.isKss && ctx.companyId && !/\/companies\/\d+/.test(u.pathname)) u.searchParams.set('company_id', ctx.companyId);
+    const res = await fetch(u, { credentials: 'same-origin', ...opts, headers: { ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) { const e = new Error(data.error || 'ทำรายการไม่สำเร็จ'); e.status = res.status; throw e; }
+    return data;
+  }
+  const J = (o) => JSON.stringify(o);
+
+  // ---------- carried over from public/admin.js ----------
+  async function renderCkBranchPanel(container, companyId) {
+    if (!container) return;
+    let o;
+    try {
+      o = await api(`/api/pos/companies/${companyId}/ck-branches`);
+    } catch (err) {
+      container.innerHTML = '';
+      return;
+    }
+    if (!o.has_pos || !o.has_ck) {
+      container.innerHTML = '';
+      return;
+    }
+    const opts = (sel) => `<option value="">— ไม่ได้จับคู่ —</option>${o.pos_branches.map((b) => `<option value="${esc(b)}"${b === sel ? ' selected' : ''}>${esc(b)}</option>`).join('')}<option value="__ignore"${sel === '__ignore' ? ' selected' : ''}>ไม่ใช่สาขา (ลูกค้าภายนอก)</option>`;
+    const mapped = o.customers.filter((c) => c.branch).length;
+    container.innerHTML = `
+      <h3 class="pos-h3">ตรวจสาขา: ลูกค้าใน FMH Sales คือสาขาไหนใน POS</h3>
+      <p class="helper-text" style="margin-top:0;">ใช้เทียบยอดที่ครัวกลางขายให้แต่ละสาขากับยอดขายหน้าร้านของสาขานั้น ระบบจับคู่จากชื่อหลังคำว่า "สาขา" ให้ก่อน (จับคู่แล้ว ${mapped} จาก ${o.customers.length})</p>
+      <div class="table-scroll"><table class="mini-table"><thead><tr><th>ลูกค้าใน FMH Sales Analysis</th><th class="num">ยอดซื้อจากครัวกลาง</th><th>สาขาใน POS</th><th></th></tr></thead><tbody>${o.customers
+        .map((c) => `<tr data-c="${esc(c.customer)}"><td>${esc(c.customer)}</td><td class="num">${baht(c.ck_value)}</td>
+          <td><select class="ckb-pick" aria-label="สาขาใน POS">${opts(c.ignored ? '__ignore' : c.branch || '')}</select></td>
+          <td class="muted">${c.via === 'name' ? 'ชื่อตรงกัน' : c.via === 'manual' ? 'ตั้งเอง' : ''}</td></tr>`)
+        .join('')}</tbody></table></div>
+      <div class="ckb-msg"></div>`;
+    container.querySelectorAll('.ckb-pick').forEach((sel) =>
+      sel.addEventListener('change', async () => {
+        const v = sel.value;
+        try {
+          await api(`/api/pos/companies/${companyId}/ck-branches`, {
+            method: 'PUT',
+            body: JSON.stringify({ fmh_customer: sel.closest('tr').dataset.c, pos_branch: v && v !== '__ignore' ? v : null, ignore: v === '__ignore' }),
+          });
+          renderCkBranchPanel(container, companyId);
+        } catch (err) {
+          container.querySelector('.ckb-msg').innerHTML = `<div class="error-msg">${esc(err.message)}</div>`;
+        }
+      })
+    );
+  }
+
+  async function renderPosPanel(container, companyId, view = { filter: 'unmatched' }, flash = '') {
+    if (!container.innerHTML) container.innerHTML = '<p class="muted">กำลังโหลด...</p>';
+    let o;
+    try {
+      o = await api(`/api/pos/companies/${companyId}`);
+    } catch (err) {
+      container.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`;
+      return;
+    }
+    const s = o.summary;
+    const counts = { all: o.menus.length };
+    o.menus.forEach((m) => (counts[m.status] = (counts[m.status] || 0) + 1));
+    if (view.filter === 'unmatched' && !counts.unmatched) view.filter = 'all';
+    const shown = o.menus.filter((m) => view.filter === 'all' || m.status === view.filter);
+    const recipeOptions = o.fmh_menus.map((m) => `<option value="${esc(m.name)}">${esc(m.name)} (฿${Number(m.cost).toLocaleString('th-TH', { maximumFractionDigits: 2 })})</option>`).join('');
+  
+    container.innerHTML = `
+      <p class="helper-text" style="margin-top:0;">สำหรับร้านที่ POS ไม่มี API (เช่น Foodstory): export ไฟล์ยอดขายรายบิลแบบละเอียดเป็น CSV แล้วอัปโหลดที่นี่ ระบบจับคู่ชื่อเมนูกับสูตรใน FMH เพื่อคิดต้นทุนและกำไรขั้นต้น ไฟล์ถูกอ่านในเครื่องของคุณ ส่งขึ้นระบบเฉพาะยอดรวมรายวันต่อเมนู — ชื่อลูกค้าและเบอร์โทรไม่ถูกส่ง</p>
+      <form class="inline-form pos-upload-form">
+        <label class="pos-source">ไฟล์มาจาก POS
+          <select name="source" aria-label="ไฟล์มาจาก POS">
+            <option value="auto">ตรวจจากไฟล์อัตโนมัติ</option>
+            ${o.builtin_profiles.map((b) => `<option value="b:${esc(b.id)}">${esc(b.name)}</option>`).join('')}
+            ${o.profiles.map((p) => `<option value="p:${p.id}">${esc(p.name)} (รูปแบบที่บันทึกไว้)</option>`).join('')}
+            <option value="custom">POS อื่น — จับคู่คอลัมน์เอง</option>
+          </select>
+        </label>
+        <input type="file" name="file" accept=".csv,.txt,text/csv" required aria-label="ไฟล์ยอดขาย CSV">
+        <button type="submit" class="btn small primary">อ่านไฟล์</button>
+      </form>
+      <div class="pos-msg">${flash}</div>
+      <div class="pos-step"></div>
+      ${
+        o.profiles.length
+          ? `<details class="pos-profiles"><summary>รูปแบบไฟล์ POS ที่บันทึกไว้ (${o.profiles.length})</summary>
+               <table class="mini-table"><tbody>${o.profiles
+                 .map((p) => `<tr data-pid="${p.id}"><td>${esc(p.name)}</td><td class="muted">${esc(PosParse.ROLES.filter((r) => p.columns[r.key]).map((r) => `${r.label} = ${p.columns[r.key]}`).join(' · '))}</td><td><button type="button" class="btn small danger pos-del-profile">ลบ</button></td></tr>`)
+                 .join('')}</tbody></table></details>`
+          : ''
+      }
+      ${
+        o.demo_data
+          ? '<p class="muted"><span class="demo-pill">ข้อมูลตัวอย่าง</span> ยังไม่มีไฟล์จริง — ใช้ไฟล์ POS ตัวอย่างของร้านเดโม อัปโหลดไฟล์จริงเมื่อไรจะใช้ไฟล์นั้นแทน</p>'
+          : ''
+      }
+      ${
+        !o.fmh_menus.length
+          ? '<div class="warn-msg">ยังไม่มีสูตรเมนูจาก FMH ในระบบ — ต้องเชื่อม FMH API Key ก่อน ระบบจะดึงสูตรให้เองเมื่อมีการอัปโหลดหรือ sync</div>'
+          : ''
+      }
+      ${
+        s.date_from
+          ? `<div class="pos-summary">
+               <div><span class="muted">ช่วงข้อมูล</span><strong>${esc(thDate(s.date_from))} – ${esc(thDate(s.date_to))}</strong></div>
+               <div><span class="muted">ยอดขายสุทธิ</span><strong>${baht(s.net_sales)}</strong></div>
+               <div><span class="muted">จับคู่สูตรได้</span><strong>${s.coverage_pct == null ? '–' : s.coverage_pct + '%'}</strong><span class="muted">ของยอดขายอาหาร</span></div>
+               <div><span class="muted">เมนูที่ยังไม่จับคู่</span><strong>${s.unmatched_menus}</strong></div>
+             </div>`
+          : '<p class="muted">ยังไม่มีไฟล์ยอดขาย</p>'
+      }
+      ${
+        o.uploads.length
+          ? `<h3 class="pos-h3">ไฟล์ที่อัปโหลด</h3>
+             <table class="mini-table"><thead><tr><th>ไฟล์</th><th>POS</th><th>ช่วงวันที่</th><th class="num">ยอดสุทธิ</th><th>อัปโหลดเมื่อ</th><th></th></tr></thead><tbody>${o.uploads
+               .map(
+                 (u) => `<tr data-id="${u.id}"><td>${esc(u.filename)}</td><td>${esc(u.pos_name || '')}</td>
+                   <td>${esc(thDate(u.date_from))} – ${esc(thDate(u.date_to))}</td>
+                   <td class="num">${baht(u.net_sales)}</td>
+                   <td>${esc(fmtDateTime(u.created_at))}${u.uploaded_by_email ? `<br><span class="muted">${esc(u.uploaded_by_email)}</span>` : ''}</td>
+                   <td><button type="button" class="btn small danger pos-del">ลบ</button></td></tr>`
+               )
+               .join('')}</tbody></table>`
+          : ''
+      }
+      ${
+        o.menus.length
+          ? `<h3 class="pos-h3">จับคู่เมนู POS กับสูตร FMH</h3>
+             <p class="helper-text" style="margin-top:0;">ชื่อที่ตรงกัน (ไม่สนช่องว่าง ตัวพิมพ์ และวงเล็บ) จับคู่ให้อัตโนมัติ ที่เหลือเลือกสูตรครั้งเดียว ระบบจำไว้ใช้กับไฟล์ต่อไป รายการที่ไม่ใช่อาหาร เช่น ค่าส่ง ค่าบริการ ให้กด "ไม่ใช่อาหาร" เพื่อไม่นับใน COGS %</p>
+             <div class="pos-filter" role="group" aria-label="แสดง">
+               ${['unmatched', 'matched', 'ignored', 'all']
+                 .map((f) => `<button type="button" class="range-chip${view.filter === f ? ' active' : ''}" data-f="${f}">${f === 'all' ? 'ทั้งหมด' : POS_STATUS[f]} (${counts[f] || 0})</button>`)
+                 .join('')}
+             </div>
+             <div class="table-scroll"><table class="mini-table pos-map-table"><thead><tr><th>เมนูใน POS</th><th class="num">ยอดขาย</th><th>สูตรใน FMH</th><th class="num">ต้นทุน/จาน</th><th></th></tr></thead><tbody>${shown
+               .map(
+                 (m) => `<tr data-name="${esc(m.pos_menu_name)}" class="pos-${m.status}">
+                   <td>${esc(m.pos_menu_name)}${m.pos_category ? `<br><span class="muted">${esc(m.pos_category)}</span>` : ''}</td>
+                   <td class="num">${baht(m.net_sales)}<br><span class="muted">${Number(m.qty).toLocaleString('th-TH')} จาน</span></td>
+                   <td>${
+                     m.status === 'ignored'
+                       ? '<span class="muted">ไม่ใช่อาหาร — ไม่คิดต้นทุน</span>'
+                       : `<select class="pos-pick" aria-label="สูตรใน FMH"><option value="">— ${m.status === 'matched' ? 'เลิกจับคู่' : 'เลือกสูตร'} —</option>${recipeOptions}</select>
+                          ${m.status === 'matched' && m.via === 'name' ? '<span class="muted pos-via">ชื่อตรงกัน</span>' : ''}
+                          ${m.status === 'unmatched' && m.suggestion ? `<button type="button" class="btn small ghost pos-suggest" data-s="${esc(m.suggestion)}">ใช้ "${esc(m.suggestion)}"?</button>` : ''}`
+                   }</td>
+                   <td class="num">${m.unit_cost == null ? '–' : '฿' + Number(m.unit_cost).toLocaleString('th-TH', { maximumFractionDigits: 2 })}</td>
+                   <td>${
+                     m.status === 'ignored' || (m.via === 'manual' && m.status !== 'unmatched')
+                       ? '<button type="button" class="btn small ghost pos-reset">ยกเลิก</button>'
+                       : '<button type="button" class="btn small ghost pos-ignore">ไม่ใช่อาหาร</button>'
+                   }</td></tr>`
+               )
+               .join('')}</tbody></table></div>`
+          : ''
+      }`;
+  
+    // Selected recipe per row (set after render so the option text stays plain).
+    container.querySelectorAll('tr[data-name]').forEach((tr) => {
+      const m = o.menus.find((x) => x.pos_menu_name === tr.dataset.name);
+      const sel = tr.querySelector('.pos-pick');
+      if (sel && m && m.status === 'matched') sel.value = m.fmh_menu_name;
+    });
+  
+    const msg = (html) => (container.querySelector('.pos-msg').innerHTML = html);
+    const save = async (body) => {
+      try {
+        await api(`/api/pos/companies/${companyId}/map`, { method: 'PUT', body: JSON.stringify(body) });
+        renderPosPanel(container, companyId, view);
+      } catch (err) {
+        msg(`<div class="error-msg">${esc(err.message)}</div>`);
+      }
+    };
+    container.querySelectorAll('.pos-filter .range-chip').forEach((b) =>
+      b.addEventListener('click', () => renderPosPanel(container, companyId, { filter: b.dataset.f }))
+    );
+    container.querySelectorAll('.pos-pick').forEach((sel) =>
+      sel.addEventListener('change', () => save({ pos_menu_name: sel.closest('tr').dataset.name, fmh_menu_name: sel.value || null }))
+    );
+    container.querySelectorAll('.pos-suggest').forEach((b) =>
+      b.addEventListener('click', () => save({ pos_menu_name: b.closest('tr').dataset.name, fmh_menu_name: b.dataset.s }))
+    );
+    container.querySelectorAll('.pos-ignore').forEach((b) =>
+      b.addEventListener('click', () => save({ pos_menu_name: b.closest('tr').dataset.name, ignore: true }))
+    );
+    container.querySelectorAll('.pos-reset').forEach((b) =>
+      b.addEventListener('click', () => save({ pos_menu_name: b.closest('tr').dataset.name, fmh_menu_name: null, ignore: false }))
+    );
+    container.querySelectorAll('.pos-del').forEach((b) =>
+      b.addEventListener('click', async () => {
+        if (!confirm('ลบไฟล์นี้? ยอดขายของวันที่อยู่ในไฟล์นี้จะหายจาก dashboard')) return;
+        try {
+          await api(`/api/pos/companies/${companyId}/uploads/${b.closest('tr').dataset.id}`, { method: 'DELETE' });
+          renderPosPanel(container, companyId, view);
+        } catch (err) {
+          msg(`<div class="error-msg">${esc(err.message)}</div>`);
+        }
+      })
+    );
+  
+    container.querySelectorAll('.pos-del-profile').forEach((b) =>
+      b.addEventListener('click', async () => {
+        if (!confirm('ลบรูปแบบไฟล์นี้? ไฟล์ที่อัปโหลดไปแล้วไม่หาย แต่ครั้งหน้าต้องจับคู่คอลัมน์ใหม่')) return;
+        try {
+          await api(`/api/pos/companies/${companyId}/profiles/${b.closest('tr').dataset.pid}`, { method: 'DELETE' });
+          renderPosPanel(container, companyId, view);
+        } catch (err) {
+          msg(`<div class="error-msg">${esc(err.message)}</div>`);
+        }
+      })
+    );
+  
+    // ---- upload: read the file, settle which POS layout it is, preview, send ----
+    const step = container.querySelector('.pos-step');
+    const saved = o.profiles.map((p) => ({ id: `p:${p.id}`, name: p.name, columns: p.columns, date_order: p.date_order }));
+    const builtins = PosParse.BUILTIN.map((b) => ({ ...b, id: `b:${b.id}` }));
+    let file = null;
+    let text = '';
+    let info = null;
+  
+    const upload = async (profile, parsed, saveAs) => {
+      step.innerHTML = '<p class="muted">กำลังอัปโหลด...</p>';
+      try {
+        const r = await api(`/api/pos/companies/${companyId}/uploads`, {
+          method: 'POST',
+          body: JSON.stringify({
+            filename: file.name,
+            format: profile.id === 'b:foodstory' ? 'foodstory' : 'custom',
+            pos_name: saveAs ? saveAs.name : profile.name,
+            profile: saveAs || undefined,
+            rows: parsed.rows,
+          }),
+        });
+        const st = parsed.stats;
+        renderPosPanel(
+          container,
+          companyId,
+          { filter: 'unmatched' },
+          `<div class="ok-msg">อัปโหลดแล้ว: ${esc(r.pos_name)} · ${esc(thDate(r.date_from))} – ${esc(thDate(r.date_to))} · ${st.lines.toLocaleString('th-TH')} รายการ · ${st.branches.map(esc).join(', ')} · ยอดสุทธิ ${baht(r.net_sales)}${r.replaced ? ' · แทนที่ข้อมูลเดิมของวันเดียวกันแล้ว' : ''}${st.skipped ? ` · ข้าม ${st.skipped} แถวที่ไม่ใช่รายการขาย` : ''}${saveAs ? ' · บันทึกรูปแบบไฟล์แล้ว ครั้งหน้าไม่ต้องจับคู่คอลัมน์อีก' : ''}</div>`
+        );
+      } catch (err) {
+        step.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`;
+      }
+    };
+  
+    const previewTable = (parsed) => `
+      <div class="table-scroll"><table class="mini-table"><thead><tr><th>วันที่</th><th>สาขา</th><th>เมนู</th><th class="num">จำนวน</th><th class="num">ยอดสุทธิ</th></tr></thead><tbody>${parsed.rows
+        .slice(0, 5)
+        .map((r) => `<tr><td>${esc(thDate(r.sale_date))}</td><td>${esc(r.branch)}</td><td>${esc(r.menu_name)}</td><td class="num">${Number(r.qty).toLocaleString('th-TH')}</td><td class="num">${baht(r.net_sales)}</td></tr>`)
+        .join('')}</tbody></table></div>`;
+    const statsLine = (st) =>
+      `${st.lines.toLocaleString('th-TH')} รายการ · ${st.menus} เมนู · ${st.branches.length} สาขา · ${esc(thDate(st.date_from))} – ${esc(thDate(st.date_to))} · ยอดสุทธิ ${baht(st.net_sales)}`;
+  
+    // A layout the file matches: show what was read and confirm.
+    function showConfirm(profile) {
+      let parsed;
+      try {
+        parsed = PosParse.aggregate(text, { columns: profile.columns, dateOrder: profile.date_order });
+      } catch (err) {
+        return showMapping(profile, err.message);
+      }
+      step.innerHTML = `
+        <div class="pos-card">
+          <p><strong>ไฟล์จาก ${esc(profile.name)}</strong> · ${statsLine(parsed.stats)}</p>
+          ${previewTable(parsed)}
+          <p class="helper-text">ตัวอย่าง 5 แถวแรกหลังรวมยอดรายวันต่อเมนู ถ้าวันที่หรือยอดไม่ถูก ให้จับคู่คอลัมน์ใหม่</p>
+          <div class="inline-form">
+            <button type="button" class="btn small primary pos-go">ยืนยันอัปโหลด</button>
+            <button type="button" class="btn small ghost pos-remap">จับคู่คอลัมน์เอง</button>
+            <button type="button" class="btn small ghost pos-cancel">ยกเลิก</button>
+          </div>
+        </div>`;
+      step.querySelector('.pos-go').addEventListener('click', () => upload(profile, parsed, null));
+      step.querySelector('.pos-remap').addEventListener('click', () => showMapping(profile));
+      step.querySelector('.pos-cancel').addEventListener('click', () => (step.innerHTML = ''));
+    }
+  
+    // A file no layout fits (or the user wants to fix one): map the columns.
+    function showMapping(start, problem) {
+      const header = info.header;
+      const sampleOf = (name) => {
+        const i = header.indexOf(name);
+        const vals = i < 0 ? [] : info.sample.map((r) => String(r[i] ?? '').trim()).filter(Boolean).slice(0, 2);
+        return vals.join(' · ');
+      };
+      const pre = { ...info.guess, ...((start && start.columns) || {}) };
+      const isSaved = start && String(start.id).startsWith('p:');
+      step.innerHTML = `
+        <div class="pos-card">
+          ${problem ? `<div class="warn-msg">${esc(problem)}</div>` : ''}
+          <p><strong>จับคู่คอลัมน์ของไฟล์</strong> · ${info.row_count.toLocaleString('th-TH')} แถว · ${header.length} คอลัมน์</p>
+          <p class="helper-text" style="margin-top:0;">บอกระบบว่าคอลัมน์ไหนในไฟล์คือข้อมูลอะไร ช่องที่มี * ต้องเลือก ระบบจะจำรูปแบบนี้ไว้ ไฟล์ต่อไปจาก POS เดียวกันอัปโหลดได้ทันที</p>
+          <div class="grid-2 pos-map-form">
+            <div class="field"><label>ชื่อ POS *</label><input name="pos_name" maxlength="100" placeholder="เช่น Ocha, Loyverse, Wongnai POS" value="${esc(isSaved ? start.name : '')}"></div>
+            <div class="field"><label>รูปแบบวันที่ในไฟล์</label>
+              <select name="date_order">
+                <option value="dmy">วัน/เดือน/ปี (31/12/2025)</option>
+                <option value="mdy">เดือน/วัน/ปี (12/31/2025)</option>
+                <option value="ymd">ปี-เดือน-วัน (2025-12-31)</option>
+              </select></div>
+            ${PosParse.ROLES.map(
+              (r) => `<div class="field"><label>${esc(r.label)}${r.required ? ' *' : ''}</label>
+                <select name="col_${r.key}" data-role="${r.key}"><option value="">— ${r.required ? 'เลือกคอลัมน์' : 'ไม่มีในไฟล์'} —</option>${header
+                  .map((h) => `<option value="${esc(h)}">${esc(h)}</option>`)
+                  .join('')}</select>
+                <span class="muted pos-sample" data-role="${r.key}"></span></div>`
+            ).join('')}
+          </div>
+          <div class="pos-live"></div>
+          <div class="inline-form">
+            <button type="button" class="btn small primary pos-go" disabled>บันทึกรูปแบบและอัปโหลด</button>
+            <button type="button" class="btn small ghost pos-cancel">ยกเลิก</button>
+          </div>
+        </div>`;
+      const form = step.querySelector('.pos-map-form');
+      form.querySelector('[name=date_order]').value = (start && start.date_order) || info.date_order || 'dmy';
+      PosParse.ROLES.forEach((r) => {
+        const sel = form.querySelector(`[name=col_${r.key}]`);
+        if (pre[r.key] && header.includes(pre[r.key])) sel.value = pre[r.key];
+      });
+      let current = null;
+      const refresh = () => {
+        const columns = {};
+        PosParse.ROLES.forEach((r) => {
+          const v = form.querySelector(`[name=col_${r.key}]`).value;
+          if (v) columns[r.key] = v;
+          form.querySelector(`.pos-sample[data-role=${r.key}]`).textContent = v ? `ตัวอย่าง: ${sampleOf(v) || '(ว่าง)'}` : '';
+        });
+        const live = step.querySelector('.pos-live');
+        const go = step.querySelector('.pos-go');
+        current = null;
+        try {
+          const parsed = PosParse.aggregate(text, { columns, dateOrder: form.querySelector('[name=date_order]').value });
+          current = { columns, parsed };
+          live.innerHTML = `<p class="muted">${statsLine(parsed.stats)}</p>${previewTable(parsed)}`;
+        } catch (err) {
+          live.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
+        }
+        go.disabled = !current || !form.querySelector('[name=pos_name]').value.trim();
+      };
+      form.addEventListener('change', refresh);
+      form.querySelector('[name=pos_name]').addEventListener('input', refresh);
+      refresh();
+      step.querySelector('.pos-cancel').addEventListener('click', () => (step.innerHTML = ''));
+      step.querySelector('.pos-go').addEventListener('click', () => {
+        if (!current) return;
+        const name = form.querySelector('[name=pos_name]').value.trim();
+        const saveAs = { name, columns: current.columns, date_order: form.querySelector('[name=date_order]').value, signature: info.signature };
+        upload({ id: 'custom', name }, current.parsed, saveAs);
+      });
+    }
+  
+    container.querySelector('.pos-upload-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      file = e.target.file.files[0];
+      if (!file) return;
+      msg('');
+      step.innerHTML = '<p class="muted">กำลังอ่านไฟล์...</p>';
+      try {
+        if (!window.PosParse) throw new Error('ตัวอ่านไฟล์ยังโหลดไม่เสร็จ ลองใหม่อีกครั้ง');
+        text = PosParse.decode(await file.arrayBuffer());
+        info = PosParse.inspect(text, saved);
+      } catch (err) {
+        step.innerHTML = `<div class="error-msg">${esc(err.message)}</div>`;
+        return;
+      }
+      const choice = e.target.source.value;
+      if (choice === 'custom') return showMapping(null);
+      if (choice === 'auto') {
+        const found = [...saved, ...builtins].find((p) => PosParse.profileFits(p, info.header));
+        return found ? showConfirm(found) : showMapping(null, 'ไม่รู้จักรูปแบบไฟล์นี้ — จับคู่คอลัมน์ครั้งเดียว แล้วระบบจะจำไว้');
+      }
+      const picked = [...saved, ...builtins].find((p) => p.id === choice);
+      if (picked && PosParse.profileFits(picked, info.header)) return showConfirm(picked);
+      showMapping(picked, `ไฟล์นี้ไม่ตรงกับรูปแบบของ ${picked ? picked.name : 'POS ที่เลือก'} — ตรวจการจับคู่คอลัมน์ด้านล่าง`);
+    });
+  }
+  
+
+  // ---------- page ----------
+  const SECTIONS = [
+    { id: 'line', label: 'LINE', admin: true },
+    { id: 'pos', label: 'ยอดขาย POS', admin: true },
+    { id: 'users', label: 'ผู้ใช้', admin: true },
+    { id: 'company', label: 'ข้อมูลบริษัท', admin: false },
+  ];
+  async function render(main, c, section) {
+    ctx = c;
+    const allowed = SECTIONS.filter((s) => !s.admin || c.isAdmin);
+    const cur = allowed.find((s) => s.id === section) || allowed[0];
+    main.innerHTML = `
+      <div class="pagehead"><div><h1>ตั้งค่า</h1><p class="muted">${esc(c.companyName || '')}</p></div></div>
+      <div class="settings">
+        <nav class="snav" aria-label="หมวดตั้งค่า">${allowed.map((s) => `<a href="/v2/settings/${s.id}" data-link ${s.id === cur.id ? 'aria-current="page"' : ''}>${esc(s.label)}</a>`).join('')}</nav>
+        <section class="sbody" id="sbody"><p class="muted">กำลังโหลด…</p></section>
+      </div>`;
+    const body = $('#sbody', main);
+    body.onclick = null;
+    try {
+      if (cur.id === 'line') await renderLine(body);
+      else if (cur.id === 'pos') await renderPos(body);
+      else if (cur.id === 'users') await renderUsers(body);
+      else await renderCompany(body);
+    } catch (e) { c.errorBox(body, e, () => render(main, c, cur.id)); }
+  }
+
+  // ---------- LINE: layer 1 = groups, layer 2 = which cards a group gets ----------
+  async function renderLine(body, flash = '') {
+    const v = await api(`/api/line/companies/${ctx.companyId}`);
+    const bot = (v.bots || []).find((b) => b.kind !== 'central') || (v.bots || [])[0];
+    const ready = !!(bot && bot.ready);
+    body.innerHTML = `
+      <div class="sec-head"><div><h2>กลุ่ม LINE</h2><p class="muted">ข้อความจากแดชบอร์ดส่งเข้ากลุ่มเหล่านี้ทุกเช้า ผ่าน LINE OA ของบริษัท${bot && bot.display_name ? ` (${esc(bot.display_name)})` : ''}</p></div>
+        <button type="button" class="btn primary" id="ln-add" ${ready ? '' : 'disabled'}>+ เพิ่มกลุ่ม</button></div>
+      ${ready ? '' : '<p class="banner">ยังไม่ได้เชื่อม LINE OA ของบริษัท ทีม KSS จะเชื่อมให้ก่อนเริ่มใช้ ระหว่างนี้ระบบจะไม่ส่งข้อความใดๆ</p>'}
+      ${flash ? `<p class="banner info" role="status">${esc(flash)}</p>` : ''}
+      <ul class="ln-list">${(v.groups || []).map((g) => `
+        <li class="ln-row" data-g="${g.id}">
+          <span class="ln-icon" aria-hidden="true">LINE</span>
+          <div class="ln-main"><strong>${esc(g.label || 'กลุ่ม')}</strong>
+            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${g.watchers ? ` · การ์ด ${g.watchers.length} ใบ` : ' · ทุกการ์ด'}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
+          <div class="menu-wrap"><button type="button" class="btn ghost small ln-more" aria-haspopup="menu" aria-expanded="false" aria-label="ตัวเลือกของกลุ่ม ${esc(g.label || '')}">⋯</button>
+            <div class="menu" role="menu" hidden>
+              <button role="menuitem" data-act="cards">ตั้งค่าการ์ดที่ส่ง</button>
+              <button role="menuitem" data-act="test">ส่งข้อความทดสอบ</button>
+              <button role="menuitem" data-act="pause">${g.enabled ? 'หยุดส่งชั่วคราว' : 'เปิดส่งอีกครั้ง'}</button>
+              <button role="menuitem" data-act="remove" class="danger">เอากลุ่มออก</button>
+            </div></div>
+        </li>`).join('') || '<li class="empty">ยังไม่มีกลุ่ม กด "+ เพิ่มกลุ่ม" เพื่อเริ่ม</li>'}</ul>`;
+    $('#ln-add', body).addEventListener('click', () => addGroup(body, v, bot));
+    body.querySelectorAll('.ln-more').forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const m = b.nextElementSibling; const open = m.hidden;
+      body.querySelectorAll('.menu').forEach((x) => { x.hidden = true; x.previousElementSibling.setAttribute('aria-expanded', 'false'); });
+      m.hidden = !open; b.setAttribute('aria-expanded', String(open));
+      if (open) m.querySelector('button').focus();
+    }));
+    document.addEventListener('click', (e) => { if (!e.target.closest('.menu-wrap')) body.querySelectorAll('.menu').forEach((x) => { x.hidden = true; }); });
+    body.querySelectorAll('.menu').forEach((m) => m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { m.hidden = true; m.previousElementSibling.focus(); } }));
+    // One handler per render (onclick replaces the last one), so menu actions keep working after other clicks.
+    body.onclick = async (e) => {
+      const a = e.target.closest('[data-act]'); if (!a) return;
+      const g = (v.groups || []).find((x) => String(x.id) === a.closest('[data-g]').dataset.g);
+      const base = `/api/line/companies/${ctx.companyId}/groups/${g.id}`;
+      try {
+        if (a.dataset.act === 'cards') return cardsPage(body, v, g);
+        if (a.dataset.act === 'test') { await api(base + '/test', { method: 'POST' }); return renderLine(body, `ส่งข้อความทดสอบเข้า "${g.label}" แล้ว`); }
+        if (a.dataset.act === 'pause') { await api(base, { method: 'PUT', body: J({ enabled: !g.enabled }) }); return renderLine(body, g.enabled ? `หยุดส่งเข้า "${g.label}" ชั่วคราวแล้ว` : `เปิดส่งเข้า "${g.label}" แล้ว`); }
+        if (a.dataset.act === 'remove') {
+          ctx.confirmBox(`เอากลุ่ม "${g.label}" ออก? ระบบจะหยุดส่งทันที ถ้าจะใช้อีกต้องเพิ่มกลุ่มใหม่`, async () => { await api(base, { method: 'DELETE' }); renderLine(body, `เอากลุ่ม "${g.label}" ออกแล้ว`); });
+        }
+      } catch (err) { ctx.errorBox(body, err, () => renderLine(body)); }
+    };
+  }
+
+  // + เพิ่มกลุ่ม: add the OA to the group, type the code there, check.
+  async function addGroup(body, v, bot) {
+    let out;
+    try { out = await api(`/api/line/companies/${ctx.companyId}/codes`, { method: 'POST', body: J({ bot_id: bot && bot.id }) }); } catch (e) { ctx.errorBox(body, e, () => renderLine(body)); return; }
+    const code = (out.codes || []).slice(-1)[0] || {};
+    const text = `ผูก ${code.code || ''}`;
+    ctx.openModal('เพิ่มกลุ่ม LINE', `
+      <ol class="steps">
+        <li><strong>เพิ่ม LINE OA ของบริษัทเข้ากลุ่ม</strong><p class="muted">กลุ่มปกติ ไม่ใช่ OpenChat หรือแชทส่วนตัว${bot && bot.basic_id ? ` · ค้นหา ${esc(bot.basic_id)}` : ''}</p>${bot && bot.add_friend_url ? `<p><a href="${esc(bot.add_friend_url)}" target="_blank" rel="noopener">เพิ่มเพื่อน LINE OA</a></p>` : ''}</li>
+        <li><strong>ส่งข้อความนี้ในกลุ่ม</strong>
+          <div class="codebox"><code id="ac-code">${esc(text)}</code><button type="button" class="btn small" id="ac-copy">คัดลอก</button></div>
+          <p class="muted">รหัสใช้ได้ ${v.code_days || 3} วัน${code.expires ? ` (ถึง ${esc(fmtDateTime(code.expires))})` : ''}</p></li>
+        <li><strong>เช็กการเชื่อมต่อ</strong><p><button type="button" class="btn primary" id="ac-check">เช็กเลย</button> <span id="ac-msg" role="status"></span></p></li>
+      </ol>`);
+    $('#ac-copy').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText(text); $('#ac-copy').textContent = 'คัดลอกแล้ว'; }
+      catch { const r = document.createRange(); r.selectNodeContents($('#ac-code')); getSelection().removeAllRanges(); getSelection().addRange(r); }
+    });
+    $('#ac-check').addEventListener('click', async () => {
+      const msg = $('#ac-msg');
+      try {
+        const st = await api(`/api/line/companies/${ctx.companyId}/codes/${encodeURIComponent(code.code)}`);
+        if (st.status === 'bound') { msg.textContent = `เชื่อมแล้ว${st.group && st.group.label ? `: ${st.group.label}` : ''}`; setTimeout(() => { ctx.closeModal(); renderLine(body, 'เพิ่มกลุ่มแล้ว ตั้งค่าว่าจะส่งการ์ดไหนได้ที่ปุ่ม ⋯'); }, 900); }
+        else if (st.status === 'expired' || st.status === 'gone') msg.textContent = 'รหัสหมดอายุ ปิดหน้าต่างแล้วกด + เพิ่มกลุ่ม อีกครั้ง';
+        else msg.textContent = 'ยังไม่เชื่อม ตรวจว่าบอทอยู่ในกลุ่ม และพิมพ์ข้อความตรงทุกตัว แล้วกดเช็กอีกครั้ง';
+      } catch (e) { msg.textContent = 'เช็กไม่สำเร็จ ลองใหม่'; }
+    });
+  }
+
+  // Layer 2: one switch per LINE card for this group.
+  function cardsPage(body, v, g) {
+    const all = (v.watchers || []);
+    const on = new Set(g.watchers || all.map((w) => w.key));
+    const start = new Set(on);
+    const draw = () => {
+      const changed = all.filter((w) => on.has(w.key) !== start.has(w.key)).length;
+      body.innerHTML = `
+        <p><button type="button" class="linkbtn" id="cd-back">← กลุ่ม LINE</button></p>
+        <div class="sec-head"><div><h2>การ์ดที่ส่งเข้า "${esc(g.label || 'กลุ่ม')}"</h2><p class="muted">เปิดเฉพาะการ์ดที่คนในกลุ่มนี้ต้องลงมือทำ</p></div>
+          <button type="button" class="btn primary" id="cd-save" ${changed ? '' : 'disabled'}>บันทึก${changed ? ` (${changed})` : ''}</button></div>
+        <ul class="cards-list">${all.map((w) => `
+          <li class="cd-row"><div><strong>${esc(w.name)}</strong><p class="muted">${esc((w.about && w.about.sees) || '')}</p>${w.about && w.about.who ? `<p class="muted">เหมาะกับ: ${esc(w.about.who)}</p>` : ''}</div>
+            <label class="switch"><input type="checkbox" role="switch" data-k="${esc(w.key)}" ${on.has(w.key) ? 'checked' : ''} aria-label="ส่ง ${esc(w.name)}"><span>${on.has(w.key) ? 'เปิด' : 'ปิด'}</span></label></li>`).join('')}</ul>`;
+      $('#cd-back', body).addEventListener('click', () => { if (!changed) return renderLine(body); ctx.confirmBox('ยังไม่ได้บันทึกการเปลี่ยนแปลง ออกจากหน้านี้เลยไหม', () => renderLine(body)); });
+      body.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { if (x.checked) on.add(x.dataset.k); else on.delete(x.dataset.k); draw(); body.querySelector(`[data-k="${x.dataset.k}"]`).focus(); }));
+      $('#cd-save', body).addEventListener('click', async () => {
+        try {
+          const keys = all.map((w) => w.key).filter((k) => on.has(k));
+          await api(`/api/line/companies/${ctx.companyId}/groups/${g.id}`, { method: 'PUT', body: J({ watchers: keys }) });
+          // A card a group wants must be on for LINE company-wide, or it never goes out.
+          const watch = {}; keys.forEach((k) => { watch[k] = { line: true }; });
+          if (keys.length) await api(`/api/line/companies/${ctx.companyId}`, { method: 'PUT', body: J({ watch }) });
+          renderLine(body, `บันทึกการ์ดของ "${g.label}" แล้ว`);
+        } catch (e) { ctx.errorBox(body, e, draw); }
+      });
+    };
+    draw();
+  }
+
+  // ---------- POS ----------
+  async function renderPos(body) {
+    body.innerHTML = `<div class="sec-head"><div><h2>ยอดขายหน้าร้าน (POS)</h2><p class="muted">อัปโหลดไฟล์ยอดขาย แล้วจับคู่สาขาและเมนูกับ FMH ครั้งเดียว ระบบจำไว้ใช้กับไฟล์ต่อไป</p></div></div>
+      <div id="pos-panel"></div><div id="ckb-panel" style="margin-top:24px"></div>`;
+    await renderPosPanel($('#pos-panel', body), ctx.companyId);
+    await renderCkBranchPanel($('#ckb-panel', body), ctx.companyId);
+  }
+
+  // ---------- users ----------
+  const ROLE = { company_admin: 'ผู้ดูแล', client: 'ผู้ดู' };
+  async function renderUsers(body, flash = '') {
+    const [u, br] = await Promise.all([api('/api/users'), api('/api/users/branches').catch(() => ({ branches: [] }))]);
+    body.innerHTML = `
+      <div class="sec-head"><div><h2>ผู้ใช้</h2><p class="muted">ผู้ดูแลจัดการแดชบอร์ดและตั้งค่าได้ ผู้ดูเห็นแดชบอร์ดอย่างเดียว ถ้ากำหนดสาขา คนนั้นจะเห็นเฉพาะงานของสาขานั้น</p></div>
+        <button type="button" class="btn primary" id="us-add">+ เพิ่มผู้ใช้</button></div>
+      ${flash ? `<p class="banner info" role="status">${esc(flash)}</p>` : ''}
+      <div class="tablewrap"><table><thead><tr><th>ชื่อ</th><th>อีเมล</th><th>สิทธิ์</th><th>สาขา</th><th></th></tr></thead><tbody>${u.users.map((x) => `
+        <tr data-u="${x.id}"><td>${esc(x.display_name)}</td><td>${esc(x.email)}</td>
+        <td><select data-role aria-label="สิทธิ์ของ ${esc(x.display_name)}" ${x.id === ctx.userId ? 'disabled' : ''}>${Object.entries(ROLE).map(([k, l]) => `<option value="${k}" ${x.role === k ? 'selected' : ''}>${l}</option>`).join('')}</select></td>
+        <td><button type="button" class="linkbtn" data-branch>${esc(branchText(x.home_branch))}</button></td>
+        <td class="row-acts"><button type="button" class="btn ghost small" data-reset>ตั้งรหัสผ่านใหม่</button>${x.id === ctx.userId ? '' : '<button type="button" class="btn ghost small danger" data-del>ลบ</button>'}</td></tr>`).join('')}</tbody></table></div>`;
+    $('#us-add', body).addEventListener('click', () => userForm(body));
+    body.querySelectorAll('[data-role]').forEach((s) => s.addEventListener('change', async () => {
+      try { await api(`/api/users/${s.closest('tr').dataset.u}/role`, { method: 'PUT', body: J({ role: s.value }) }); renderUsers(body, 'เปลี่ยนสิทธิ์แล้ว'); } catch (e) { ctx.errorBox(body, e, () => renderUsers(body)); }
+    }));
+    body.querySelectorAll('[data-branch]').forEach((b) => b.addEventListener('click', () => {
+      const x = u.users.find((y) => String(y.id) === b.closest('tr').dataset.u);
+      const mine = parseBranches(x.home_branch);
+      ctx.openModal(`สาขาของ ${x.display_name}`, `<form id="hb" class="picker"><p class="muted">ไม่เลือก = เห็นทุกสาขา</p><div class="chks">${br.branches.map((n) => `<label class="chk"><input type="checkbox" value="${esc(n)}" ${mine.includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('') || '<span class="muted">ยังไม่มีรายชื่อสาขาจาก FMH</span>'}</div><p class="err" id="hb-err"></p><div class="edit-bar"><button class="btn primary" type="submit">บันทึก</button></div></form>`);
+      $('#hb').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const list = [...document.querySelectorAll('#hb input:checked')].map((i) => i.value);
+        try { await api(`/api/users/${x.id}/home-branch`, { method: 'PUT', body: J({ home_branches: list }) }); ctx.closeModal(); renderUsers(body, 'บันทึกสาขาแล้ว'); } catch (err) { $('#hb-err').textContent = err.message; }
+      });
+    }));
+    body.querySelectorAll('[data-reset]').forEach((b) => b.addEventListener('click', () => {
+      const id = b.closest('tr').dataset.u;
+      ctx.openModal('ตั้งรหัสผ่านชั่วคราวใหม่', `<form id="rp" class="picker"><label for="rp-in">รหัสผ่านชั่วคราว (อย่างน้อย 8 ตัว)</label><input id="rp-in" type="text" minlength="8" autocomplete="new-password" required><p class="muted">ผู้ใช้ต้องเปลี่ยนรหัสผ่านเองเมื่อเข้าสู่ระบบครั้งถัดไป ส่งรหัสนี้ให้เขาทางช่องทางที่ปลอดภัย</p><p class="err" id="rp-err"></p><div class="edit-bar"><button class="btn primary" type="submit">บันทึก</button></div></form>`);
+      $('#rp').addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const p = $('#rp-in').value;
+        if (p.length < 8) { $('#rp-err').textContent = 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว'; return; }
+        try { await api(`/api/users/${id}/reset-password`, { method: 'POST', body: J({ temp_password: p }) }); ctx.closeModal(); renderUsers(body, 'ตั้งรหัสผ่านชั่วคราวแล้ว'); } catch (err) { $('#rp-err').textContent = err.message; }
+      });
+    }));
+    body.querySelectorAll('[data-del]').forEach((b) => b.addEventListener('click', () => {
+      const x = u.users.find((y) => String(y.id) === b.closest('tr').dataset.u);
+      ctx.confirmBox(`ลบผู้ใช้ ${x.display_name} (${x.email})? เขาจะเข้าสู่ระบบไม่ได้อีก`, async () => { await api(`/api/users/${x.id}`, { method: 'DELETE' }); renderUsers(body, 'ลบผู้ใช้แล้ว'); });
+    }));
+  }
+  const parseBranches = (v) => { if (!v) return []; try { const a = JSON.parse(v); return Array.isArray(a) ? a : [String(v)]; } catch { return [String(v)]; } };
+  const branchText = (v) => { const a = parseBranches(v); return a.length ? a.join(', ') : 'ทุกสาขา'; };
+  function userForm(body) {
+    ctx.openModal('เพิ่มผู้ใช้', `<form id="nu" class="picker" novalidate>
+      <label for="nu-name">ชื่อ</label><input id="nu-name" required maxlength="100">
+      <label for="nu-email">อีเมล</label><input id="nu-email" type="email" required>
+      <label for="nu-role">สิทธิ์</label><select id="nu-role"><option value="client">ผู้ดู</option><option value="company_admin">ผู้ดูแล</option></select>
+      <label for="nu-pass">รหัสผ่านชั่วคราว (อย่างน้อย 8 ตัว)</label><input id="nu-pass" type="text" minlength="8" autocomplete="new-password" required>
+      <p class="muted">ส่งรหัสนี้ให้ผู้ใช้ทางช่องทางที่ปลอดภัย เขาต้องเปลี่ยนรหัสเองเมื่อเข้าสู่ระบบครั้งแรก</p>
+      <p class="err" id="nu-err" role="alert"></p><div class="edit-bar"><button class="btn primary" type="submit">เพิ่มผู้ใช้</button></div></form>`);
+    $('#nu').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const b = { display_name: $('#nu-name').value.trim(), email: $('#nu-email').value.trim(), role: $('#nu-role').value, temp_password: $('#nu-pass').value };
+      if (!b.display_name || !/^\S+@\S+\.\S+$/.test(b.email)) { $('#nu-err').textContent = 'กรอกชื่อและอีเมลให้ถูกต้อง'; return; }
+      if (b.temp_password.length < 8) { $('#nu-err').textContent = 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว'; return; }
+      try { await api('/api/users', { method: 'POST', body: J(b) }); ctx.closeModal(); renderUsers(body, `เพิ่ม ${b.display_name} แล้ว`); }
+      catch (err) { $('#nu-err').textContent = err.status === 409 ? 'มีผู้ใช้อีเมลนี้อยู่แล้ว' : err.message; }
+    });
+  }
+
+  // ---------- company (read only) ----------
+  async function renderCompany(body) {
+    const c = await api('/api/v2/company');
+    const q = c.quota;
+    body.innerHTML = `<div class="sec-head"><div><h2>ข้อมูลบริษัท</h2><p class="muted">ข้อมูลส่วนนี้ทีม KSS เป็นผู้ตั้งค่า ถ้าต้องการเปลี่ยน ติดต่อทีม KSS</p></div></div>
+      <dl class="facts">
+        <div><dt>ชื่อบริษัท</dt><dd>${esc(c.name)}</dd></div>
+        <div><dt>รหัสบริษัท</dt><dd>${esc(c.code || '–')}</dd></div>
+        <div><dt>การเชื่อม Food Market Hub</dt><dd>${c.data_source === 'demo' ? 'ใช้ข้อมูลตัวอย่าง' : c.fmh_connected ? 'เชื่อมแล้ว' : 'ยังไม่เชื่อม'}</dd></div>
+        <div><dt>ดึงข้อมูลจาก FMH ล่าสุด</dt><dd>${esc(fmtDateTime(c.last_sync))}</dd></div>
+        <div><dt>ดึงข้อมูลอัตโนมัติ</dt><dd>${esc({ all: 'ทุกคืน ตี 1', light: 'ทุกคืน (รายงานใหญ่สัปดาห์ละครั้ง)', off: 'ปิดอยู่' }[c.auto_sync_mode] || '–')}</dd></div>
+        <div><dt>โควตา FMH เดือนนี้</dt><dd>${q ? `ใช้ ${Number(q.used).toLocaleString('th-TH')} จาก ${Number(q.limit).toLocaleString('th-TH')} แถว (เหลือ ${Number(q.remaining).toLocaleString('th-TH')})` : '–'}</dd></div>
+        <div><dt>LINE OA</dt><dd>${c.line_ready ? 'เชื่อมแล้ว' : 'ยังไม่เชื่อม'}</dd></div>
+      </dl>`;
+  }
+
+  window.V2Settings = { render };
+})();
