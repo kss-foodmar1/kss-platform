@@ -271,7 +271,7 @@
       confirmBox(UNSAVED, async () => { guard = null; await backDone; history.back(); });
       return;
     }
-    route();
+    route().then(() => { const m = main(); if (m) m.focus({ preventScroll: true }); });
   }
   function openModal(title, html) {
     if ($('#modal').hidden) lastFocus = document.activeElement;
@@ -470,7 +470,7 @@
     main().querySelectorAll('[data-d]').forEach((b) => b.addEventListener('click', () => go('/v2/dashboards/' + b.dataset.d)));
     const on = (sel, fn) => { const el = $(sel); if (el) el.addEventListener('click', fn); };
     on('#d-edit', () => { editing = true; pageDashboards(cur.id); });
-    on('#d-done', () => { editing = false; pageDashboards(cur.id); });
+    on('#d-done', async () => { editing = false; if (drawerOpen()) { closeDrawer(); await backDone; } pageDashboards(cur.id); });
     on('#d-new', async () => { const n = await api('/api/v2/dashboards', { method: 'POST', body: { name: 'แดชบอร์ดใหม่', items: [] } }); editing = true; go('/v2/dashboards/' + n.id); });
     on('#d-rename', () => renameDash(cur));
     on('#d-del', () => confirmBox(`ลบแดชบอร์ด "${cur.name}"? รายงานไม่ถูกลบ`, async () => { await api('/api/v2/dashboards/' + cur.id, { method: 'DELETE' }); editing = false; go('/v2/dashboards'); }));
@@ -693,7 +693,7 @@
     if (state.user.role !== 'kss_superadmin') { main().innerHTML = '<div class="empty"><p>หน้านี้สำหรับทีม KSS เท่านั้น</p></div>'; return; }
     await window.V2Admin.render(main(), {
       userId: state.user.id, isKss: true, isAdmin: true,
-      openModal, closeModal, errorBox, confirmBox, go, setGuard: (fn) => { guard = fn; },
+      openModal, closeModal, errorBox, confirmBox, go, setGuard: (fn) => { guard = fn; }, refresh: () => pageAdmin(path),
       // Open one company's dashboards from its admin page.
       viewCompany: (id, name) => {
         const sel = $('#company-pick');
@@ -742,6 +742,7 @@
     go(a.getAttribute('href')).then(() => main().focus());
   });
   window.addEventListener('popstate', onPop);
+  window.addEventListener('beforeunload', (e) => { if (guard && guard()) { e.preventDefault(); e.returnValue = ''; } });
 
   // ---------- boot ----------
   function showLogin() { $('#app').hidden = true; $('#login').hidden = false; $('#login-email').focus(); }
@@ -764,6 +765,7 @@
     b.title = I18N.lang === 'en' ? 'เปลี่ยนเป็นภาษาไทย' : 'Switch to English';
     b.setAttribute('aria-label', b.title);
     b.addEventListener('click', async () => {
+      if (guard && guard()) return confirmBox(UNSAVED, () => { guard = null; b.click(); });
       const next = I18N.lang === 'en' ? 'th' : 'en';
       try { await fetch('/api/auth/language', { method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ language: next }) }); } catch { /* still switch here */ }
       I18N.adopt(next);

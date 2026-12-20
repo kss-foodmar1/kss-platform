@@ -625,14 +625,14 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       <div class="sec-head"><div><h2>กลุ่ม LINE</h2><p class="muted">ข้อความจากแดชบอร์ดส่งเข้ากลุ่มเหล่านี้ทุกเช้า ผ่าน LINE OA ของบริษัท${bot && bot.display_name ? ` (${esc(bot.display_name)})` : ''}</p></div>
         <button type="button" class="btn primary" id="ln-add" ${ready ? '' : 'disabled'}>+ เพิ่มกลุ่ม</button></div>
       <div class="oa-box">${bot
-        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p>${ctx.isKss && bot.webhook_url ? `<div class="hook"><label for="oa-hook">Webhook URL (วางใน LINE Developers › Messaging API › Webhook settings แล้วเปิด Use webhook)</label><div class="hook-row"><input id="oa-hook" readonly value="${esc(bot.webhook_url)}"><button type="button" class="btn small" id="oa-copy">คัดลอก</button></div></div>` : ''}</div>${ctx.isKss ? '<button type="button" class="btn danger small" id="oa-off">ถอน LINE</button>' : ''}`
+        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p>${ctx.isKss && bot.webhook_url ? `<div class="hook"><label for="oa-hook">Webhook URL (วางใน LINE Developers › Messaging API › Webhook settings แล้วเปิด Use webhook)</label><div class="hook-row"><input id="oa-hook" readonly value="${esc(bot.webhook_url)}"><button type="button" class="btn small" id="oa-copy">คัดลอก</button></div></div>` : ''}</div>${ctx.isKss ? '<div class="oa-acts"><button type="button" class="btn small" id="oa-keys">เปลี่ยนคีย์</button><button type="button" class="btn danger small" id="oa-off">ถอน LINE</button></div>' : ''}`
         : `<div><strong>LINE OA ของบริษัท</strong><p class="muted">ยังไม่ได้เชื่อม ${ctx.isKss ? 'ใส่คีย์จาก LINE Developers เพื่อเชื่อม' : 'ทีม KSS จะเชื่อมให้ก่อนเริ่มใช้ ระหว่างนี้ระบบจะไม่ส่งข้อความใดๆ'}</p></div>${ctx.isKss ? '<button type="button" class="btn primary small" id="oa-on">เชื่อม LINE OA</button>' : ''}`}</div>
       ${flash ? `<p class="banner info" role="status">${esc(flash)}</p>` : ''}
       <ul class="ln-list">${(v.groups || []).map((g) => `
         <li class="ln-row" data-g="${g.id}">
           <span class="ln-icon" aria-hidden="true">LINE</span>
           <div class="ln-main"><strong>${esc(g.label || 'กลุ่ม')}</strong>
-            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${!g.watchers ? ' · ทุกการ์ด' : g.watchers.length ? ` · การ์ด ${g.watchers.length} ใบ` : ' · ยังไม่ได้เลือกการ์ด'}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
+            <span class="muted">${g.members ? `${g.members} คน · ` : ''}${g.enabled ? 'ส่งอยู่' : 'หยุดส่งชั่วคราว'}${!g.watchers ? ' · ทุกการ์ด' : g.watchers.length + (g.numbers ? 1 : 0) ? ` · การ์ด ${g.watchers.length + (g.numbers ? 1 : 0)} ใบ` : ' · ยังไม่ได้เลือกการ์ด'}${g.last_sent_at ? ' · ส่งล่าสุด ' + esc(fmtDateTime(g.last_sent_at)) : ''}</span></div>
           <div class="menu-wrap"><button type="button" class="btn ghost small ln-more" aria-haspopup="menu" aria-expanded="false" aria-label="ตัวเลือกของกลุ่ม ${esc(g.label || '')}">⋯</button>
             <div class="menu" role="menu" hidden>
               <button role="menuitem" data-act="cards">ตั้งค่าการ์ดที่ส่ง</button>
@@ -643,6 +643,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
         </li>`).join('') || '<li class="empty">ยังไม่มีกลุ่ม กด "+ เพิ่มกลุ่ม" เพื่อเริ่ม</li>'}</ul>`;
     $('#ln-add', body).addEventListener('click', () => addGroup(body, v, bot));
     const on = $('#oa-on', body); if (on) on.addEventListener('click', () => connectOa(body));
+    const rk = $('#oa-keys', body); if (rk) rk.addEventListener('click', () => connectOa(body, true));
     const off = $('#oa-off', body); if (off) off.addEventListener('click', () => disconnectOa(body, v));
     const cp = $('#oa-copy', body);
     if (cp) cp.addEventListener('click', async () => {
@@ -680,7 +681,13 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       const base = `/api/line/companies/${ctx.companyId}/groups/${g.id}`;
       try {
         if (a.dataset.act === 'cards') return ctx.go(`/v2/settings/line/${g.id}`);
-        if (a.dataset.act === 'test') { await api(base + '/test', { method: 'POST' }); return renderLine(body, `ส่งข้อความทดสอบเข้า "${g.label}" แล้ว`); }
+        if (a.dataset.act === 'test') {
+          a.disabled = true; a.textContent = 'กำลังส่ง…';
+          await api(base + '/test', { method: 'POST' });
+          await renderLine(body, `ส่งข้อความทดสอบเข้า "${g.label}" แล้ว`);
+          const bn = body.querySelector('.banner.info'); if (bn) { bn.tabIndex = -1; bn.scrollIntoView({ block: 'center' }); bn.focus({ preventScroll: true }); }
+          return;
+        }
         if (a.dataset.act === 'pause') { await api(base, { method: 'PUT', body: J({ enabled: !g.enabled }) }); return renderLine(body, g.enabled ? `หยุดส่งเข้า "${g.label}" ชั่วคราวแล้ว` : `เปิดส่งเข้า "${g.label}" แล้ว`); }
         if (a.dataset.act === 'remove') {
           ctx.confirmBox(`เอากลุ่ม "${g.label}" ออก? ระบบจะหยุดส่งทันที ถ้าจะใช้อีกต้องเพิ่มกลุ่มใหม่`, async () => { await api(base, { method: 'DELETE' }); renderLine(body, `เอากลุ่ม "${g.label}" ออกแล้ว`); });
@@ -707,39 +714,52 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       try { await navigator.clipboard.writeText(text); $('#ac-copy').textContent = 'คัดลอกแล้ว'; }
       catch { const r = document.createRange(); r.selectNodeContents($('#ac-code')); getSelection().removeAllRanges(); getSelection().addRange(r); }
     });
-    $('#ac-check').addEventListener('click', async () => {
+    // Check by itself every 4 s while the window is open, and at once when the person comes back from LINE.
+    let done = false;
+    const check = async (quiet) => {
       const msg = $('#ac-msg');
+      if (!msg || done) return;
       try {
         const st = await api(`/api/line/companies/${ctx.companyId}/codes/${encodeURIComponent(code.code)}`);
         if (st.status === 'bound') { msg.textContent = `เชื่อมแล้ว${st.group && st.group.label ? `: ${st.group.label}` : ''}`; setTimeout(() => { ctx.closeModal(); if (st.group && st.group.id) ctx.go(`/v2/settings/line/${st.group.id}`); else renderLine(body, 'เพิ่มกลุ่มแล้ว เลือกการ์ดที่จะส่งได้ที่ปุ่ม ⋯ (ยังไม่ส่งการ์ดใดจนกว่าจะเลือก)'); }, 900); }
         else if (st.status === 'expired' || st.status === 'gone') msg.textContent = 'รหัสหมดอายุ ปิดหน้าต่างแล้วกด + เพิ่มกลุ่ม อีกครั้ง';
-        else msg.textContent = 'ยังไม่เชื่อม ตรวจว่าบอทอยู่ในกลุ่ม และพิมพ์ข้อความตรงทุกตัว แล้วกดเช็กอีกครั้ง';
-      } catch (e) { msg.textContent = 'เช็กไม่สำเร็จ ลองใหม่'; }
-    });
+        else if (!quiet) msg.textContent = 'ยังไม่เชื่อม ตรวจว่าบอทอยู่ในกลุ่ม และพิมพ์ข้อความตรงทุกตัว แล้วกดเช็กอีกครั้ง';
+        else msg.textContent = 'กำลังรอข้อความจากกลุ่ม…';
+        if (st.status === 'bound' || st.status === 'expired' || st.status === 'gone') done = true;
+      } catch (e) { if (!quiet) msg.textContent = 'เช็กไม่สำเร็จ ลองใหม่'; }
+    };
+    $('#ac-check').addEventListener('click', () => check(false));
+    const timer = setInterval(() => { if (!$('#ac-msg') || done) { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); return; } check(true); }, 4000);
+    const onVis = () => { if (document.visibilityState === 'visible') check(true); };
+    document.addEventListener('visibilitychange', onVis);
   }
 
   // KSS connects / disconnects the company's own OA (Notion 24). Keys go to the server once and are never shown again.
-  function connectOa(body) {
-    ctx.openModal('เชื่อม LINE OA ของบริษัท', `
+  function connectOa(body, change = false) {
+    ctx.openModal(change ? 'เปลี่ยนคีย์ LINE OA' : 'เชื่อม LINE OA ของบริษัท', `
       <form id="oa-form" class="picker" novalidate>
-        <ol class="steps"><li>ใน LINE Developers ของ OA ลูกค้า: เปิด Messaging API, เปิด "Allow bot to join group chats", ปิดข้อความตอบกลับอัตโนมัติ</li><li>คัดลอก Channel secret (แท็บ Basic settings) และ Channel access token แบบ long-lived (แท็บ Messaging API) มาวางด้านล่าง</li><li>กดเชื่อม ระบบตรวจคีย์และตั้ง webhook ให้เอง ถ้าตั้งไม่ผ่าน จะมี Webhook URL ให้คัดลอกไปวางเองในกล่อง LINE OA ของบริษัท</li></ol>
-        <label for="oa-secret">Channel secret</label><input id="oa-secret" autocomplete="off" spellcheck="false" required>
-        <label for="oa-token">Channel access token (long-lived)</label><textarea id="oa-token" rows="3" autocomplete="off" spellcheck="false" required></textarea>
-        <label for="oa-friend">ลิงก์เพิ่มเพื่อน (ไม่บังคับ)</label><input id="oa-friend" placeholder="https://lin.ee/..." autocomplete="off">
+        ${change ? '<p>ใช้เมื่อออก Channel access token ใหม่หรือคีย์เดิมหลุด ต้องเป็น OA เดิม กลุ่มที่ผูกไว้ใช้ต่อได้ ไม่ต้องผูกใหม่</p>' : ''}<ol class="steps">${change ? '' : '<li>ใน LINE Official Account Manager ของ OA ลูกค้า (manager.line.biz): ตั้งค่า › บัญชี เปิด "อนุญาตให้บัญชีเข้าร่วมแชทกลุ่ม" และ ตั้งค่า › การตอบกลับ ปิด "ข้อความตอบกลับอัตโนมัติ" และเปิด Webhook</li><li>ใน LINE Developers (developers.line.biz) ของ OA เดียวกัน: เปิดใช้ Messaging API แล้ว</li>'}<li>คัดลอก Channel secret (แท็บ Basic settings) และ Channel access token แบบ long-lived (แท็บ Messaging API กด Issue) มาวางด้านล่าง</li><li>กดเชื่อม ระบบตรวจคีย์และตั้ง webhook ให้เอง ถ้าตั้งไม่ผ่าน จะมี Webhook URL ให้คัดลอกไปวางเองในกล่อง LINE OA ของบริษัท</li></ol>
+        <label for="oa-secret">Channel secret</label><input id="oa-secret" type="password" autocomplete="off" spellcheck="false" required>
+        <label for="oa-token">Channel access token (long-lived)</label><input id="oa-token" type="password" autocomplete="off" spellcheck="false" required>
+        <label class="check"><input type="checkbox" id="oa-show"> แสดงคีย์</label>
+        ${change ? '' : '<label for="oa-friend">ลิงก์เพิ่มเพื่อน (ไม่บังคับ)</label><input id="oa-friend" placeholder="https://lin.ee/..." autocomplete="off">'}
         <p class="err" id="oa-err" role="alert"></p>
-        <div class="edit-bar"><button class="btn primary" type="submit" id="oa-go">เชื่อม</button></div>
+        <div class="edit-bar"><button class="btn primary" type="submit" id="oa-go">${change ? 'บันทึกคีย์ใหม่' : 'เชื่อม'}</button></div>
       </form>`);
+    $('#oa-show').addEventListener('change', (e) => { ['#oa-secret', '#oa-token'].forEach((q) => { $(q).type = e.target.checked ? 'text' : 'password'; }); });
     $('#oa-form').addEventListener('submit', async (e) => {
       e.preventDefault();
       const secret = $('#oa-secret').value.trim(); const token = $('#oa-token').value.trim();
       if (!secret || !token) { $('#oa-err').textContent = 'ใส่ทั้ง Channel secret และ Channel access token'; return; }
       const go = $('#oa-go'); go.disabled = true; go.textContent = 'กำลังตรวจกับ LINE…';
       try {
-        const r = await api(`/api/line/companies/${ctx.companyId}/oa`, { method: 'POST', body: J({ channel_secret: secret, access_token: token, add_friend_url: $('#oa-friend').value.trim() || undefined }) });
+        const fr = $('#oa-friend');
+        const r = await api(`/api/line/companies/${ctx.companyId}/oa`, { method: change ? 'PUT' : 'POST', body: J({ channel_secret: secret, access_token: token, add_friend_url: (fr && fr.value.trim()) || undefined }) });
         ctx.closeModal();
         const w = r.webhook || {};
-        renderLine(body, w.set && w.tested ? 'เชื่อม LINE OA แล้ว และ LINE เรียก webhook ได้ เพิ่มกลุ่มได้เลย' : `เชื่อม LINE OA แล้ว แต่ ${w.detail || 'ตั้ง webhook ไม่สำเร็จ'} ให้ตรวจใน LINE Developers ว่า Use webhook เปิดอยู่`);
-      } catch (err) { $('#oa-err').textContent = err.message; go.disabled = false; go.textContent = 'เชื่อม'; }
+        const done = change ? 'บันทึกคีย์ใหม่แล้ว' : 'เชื่อม LINE OA แล้ว';
+        renderLine(body, w.set && w.tested ? `${done} และ LINE เรียก webhook ได้${change ? '' : ' เพิ่มกลุ่มได้เลย'}` : `${done} แต่ ${w.detail || 'ตั้ง webhook ไม่สำเร็จ'} คัดลอก Webhook URL ด้านล่างไปวางใน LINE Developers แล้วเปิด Use webhook`);
+      } catch (err) { $('#oa-err').textContent = err.message; go.disabled = false; go.textContent = change ? 'บันทึกคีย์ใหม่' : 'เชื่อม'; }
     });
   }
   function disconnectOa(body, v) {
@@ -747,7 +767,7 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
     ctx.openModal('ถอน LINE OA', `
       <form id="off-form" class="picker" novalidate>
         <p>ถอนแล้วระบบหยุดส่งทันที ลบคีย์ของ OA ที่เก็บไว้ เอากลุ่มที่ผูกออก${n ? ` (${n} กลุ่ม)` : ''} และยกเลิกรหัสที่ยังไม่ใช้ ถ้าจะใช้อีกต้องเชื่อมและเพิ่มกลุ่มใหม่ทั้งหมด</p>
-        <p>หลังถอน ให้ปิด webhook ใน LINE Developers ของ OA นั้นด้วย</p>
+        <p>LINE ไม่มีคำสั่งให้ปิด webhook จากภายนอก หลังถอนระบบจะไม่รับข้อความจาก OA นี้แล้ว ถ้าลูกค้าเลิกใช้ OA นี้กับแดชบอร์ด ให้ปิด Use webhook ใน LINE Developers ด้วย</p>
         <label for="off-type">พิมพ์ <strong>ถอน LINE</strong> เพื่อยืนยัน</label><input id="off-type" autocomplete="off">
         <p class="err" id="off-err" role="alert"></p>
         <div class="edit-bar"><button class="btn danger" type="submit">ถอน LINE</button></div>
@@ -765,10 +785,13 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
 
   // Layer 2: one switch per LINE card for this group.
   function cardsPage(body, v, g) {
-    const all = (v.watchers || []);
-    const on = new Set(g.watchers || all.map((w) => w.key));
+    // "ตัวเลขเมื่อวาน" is the group's daily numbers switch, shown as one more card.
+    const NUM = { key: '__numbers', name: 'ตัวเลขเมื่อวาน (ยอดทั้งบริษัท)', about: { sees: 'ยอดซื้อ ยอดขาย และตัวเลขหลักของเมื่อวานทั้งบริษัท เทียบเฉลี่ย 7 วัน ส่งทุกเช้า', who: 'ผู้บริหาร (ไม่เหมาะกับกลุ่มสาขา เพราะเห็นยอดทุกสาขา)' } };
+    const all = [...(v.watchers || []), NUM];
+    const on = new Set(g.watchers || (v.watchers || []).map((w) => w.key));
+    if (g.numbers) on.add(NUM.key);
     const start = new Set(on);
-    const fresh = Array.isArray(g.watchers) && !g.watchers.length;
+    const fresh = Array.isArray(g.watchers) && !g.watchers.length && !g.numbers;
     ctx.setGuard(() => all.some((w) => on.has(w.key) !== start.has(w.key)));
     const draw = () => {
       const changed = all.filter((w) => on.has(w.key) !== start.has(w.key)).length;
@@ -783,13 +806,15 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       body.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { if (x.checked) on.add(x.dataset.k); else on.delete(x.dataset.k); draw(); body.querySelector(`[data-k="${CSS.escape(x.dataset.k)}"]`).focus(); }));
       $('#cd-save', body).addEventListener('click', async () => {
         try {
-          const keys = all.map((w) => w.key).filter((k) => on.has(k));
-          await api(`/api/line/companies/${ctx.companyId}/groups/${g.id}`, { method: 'PUT', body: J({ watchers: keys }) });
+          let keys = all.map((w) => w.key).filter((k) => on.has(k));
+          const numbers = keys.includes(NUM.key);
+          keys = keys.filter((k) => k !== NUM.key);
+          await api(`/api/line/companies/${ctx.companyId}/groups/${g.id}`, { method: 'PUT', body: J({ watchers: keys, numbers }) });
           // A card a group wants must be on for LINE company-wide, or it never goes out.
           const watch = {}; keys.forEach((k) => { watch[k] = { line: true }; });
           if (keys.length) await api(`/api/line/companies/${ctx.companyId}`, { method: 'PUT', body: J({ watch }) });
           ctx.setGuard(null);
-          flashNext = keys.length ? `บันทึกการ์ดของ "${g.label}" แล้ว` : `บันทึกแล้ว "${g.label}" จะไม่ได้รับการ์ดใด`;
+          flashNext = keys.length || numbers ? `บันทึกการ์ดของ "${g.label}" แล้ว` : `บันทึกแล้ว "${g.label}" จะไม่ได้รับการ์ดใด`;
           ctx.go('/v2/settings/line');
         } catch (e) { ctx.errorBox(body, e, draw); }
       });

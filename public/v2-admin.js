@@ -28,6 +28,8 @@
   ];
   let ctx = null;
   let meta = null;
+  let lastQ = '';
+  const sourceName = (k) => (meta && meta.report_sources && meta.report_sources[k] ? meta.report_sources[k].label : k);
 
   async function api(url, opts = {}) {
     const res = await fetch(url, { credentials: 'same-origin', ...opts, headers: { ...(opts.body ? { 'Content-Type': 'application/json' } : {}) } });
@@ -50,16 +52,26 @@
       <div class="settings admin">
         <nav class="snav adm-nav" aria-label="บริษัท">
           <a href="/v2/admin/staff" data-link ${kind === 'staff' ? 'aria-current="page"' : ''}>บัญชีทีม KSS</a>
-          <input type="search" id="adm-q" placeholder="ค้นหาชื่อ / รหัส KSS-…" aria-label="ค้นหาบริษัท">
+          <details class="adm-pick" ${kind ? '' : 'open'}><summary>เลือกบริษัท (${NF(companies.length)})</summary>
+          <input type="search" id="adm-q" placeholder="ค้นหาชื่อ / รหัส KSS-…" aria-label="ค้นหาบริษัท" value="${esc(lastQ)}">
+          <p class="muted small" id="adm-none" hidden>ไม่พบบริษัทที่ตรงกับคำค้น</p>
           <div id="adm-list">${companies.map((x) => `
             <a href="/v2/admin/companies/${x.id}" data-link class="adm-co" data-s="${esc([x.name, x.company_code, x.former_names].join(' ').toLowerCase())}" ${kind === 'companies' && String(x.id) === id ? 'aria-current="page"' : ''}>
               <span>${esc(x.name)}</span>
-              <span class="muted small"><span class="dot ${x.fmh_configured ? 'ok' : 'off'}" aria-hidden="true"></span>${esc(x.company_code || '')} · ${esc(STATUS[x.status] || x.status)}${x.fmh_configured ? '' : ' · ยังไม่มี FMH key'}</span></a>`).join('')}</div>
+              <span class="muted small"><span class="dot ${x.fmh_configured ? 'ok' : 'off'}" aria-hidden="true"></span>${esc(x.company_code || '')} · ${esc(STATUS[x.status] || x.status)}${x.fmh_configured ? '' : ' · ยังไม่มี FMH key'}</span></a>`).join('')}</div></details>
         </nav>
         <section class="sbody" id="adm-body"><p class="muted">กำลังโหลด…</p></section>
       </div>`;
     const q = $('#adm-q', main);
-    q.addEventListener('input', () => { const t = q.value.trim().toLowerCase(); main.querySelectorAll('.adm-co').forEach((a) => { a.hidden = !!t && !a.dataset.s.includes(t); }); });
+    const filter = () => {
+      lastQ = q.value; const t = q.value.trim().toLowerCase(); let n = 0;
+      main.querySelectorAll('.adm-co').forEach((a) => { a.hidden = !!t && !a.dataset.s.includes(t); if (!a.hidden) n += 1; });
+      $('#adm-none', main).hidden = n > 0;
+    };
+    q.addEventListener('input', filter);
+    if (lastQ) filter();
+    // Wide screens: the list is always open (the summary is hidden by CSS).
+    if (window.matchMedia('(min-width: 760px)').matches) $('.adm-pick', main).open = true;
     const body = $('#adm-body', main);
     try {
       if (kind === 'new') return newCompany(body);
@@ -93,12 +105,19 @@
 
   // ---------- one company ----------
   async function company(body, id, tab, sub) {
-    const data = await api(`/api/admin/companies/${id}`);
+    const [data, health, facts] = await Promise.all([
+      api(`/api/admin/companies/${id}`),
+      api(`/api/health?company_id=${id}`).catch(() => ({ checks: [] })),
+      api(`/api/v2/company?company_id=${id}`).catch(() => ({})),
+    ]);
     const c = data.company;
+    const issues = (health.checks || []).filter((k) => k.state === 'bad' || k.state === 'warn');
     if (!TABS.some(([k]) => k === tab)) tab = 'overview';
     body.innerHTML = `
       <div class="sec-head"><div><h2>${esc(c.name)} <span class="muted">${esc(c.company_code || '')}</span></h2>
-        <p class="muted">${esc(STATUS[c.status] || c.status)} · ${esc(TIER[c.plan_tier] || c.plan_tier)} · ${c.data_source === 'demo' ? 'ข้อมูลตัวอย่าง' : 'FMH จริง'} · สร้างเมื่อ ${esc(fmtDateTime(c.created_at))}</p></div>
+        <p class="muted">${esc(STATUS[c.status] || c.status)} · ${esc(TIER[c.plan_tier] || c.plan_tier)} · ${c.data_source === 'demo' ? 'ข้อมูลตัวอย่าง' : 'FMH จริง'} · สร้างเมื่อ ${esc(fmtDateTime(c.created_at))}</p>
+        <p class="muted small">ยอดขาย POS มีถึง: ${facts.pos_through ? esc(new Date(facts.pos_through + 'T00:00:00').toLocaleDateString(loc(), { day: 'numeric', month: 'short', year: 'numeric' })) : 'ยังไม่มีไฟล์ยอดขาย'} · ดึง FMH ล่าสุด: ${esc(fmtDateTime(facts.last_sync))}</p>
+        ${issues.length ? `<ul class="issues">${issues.map((k) => `<li class="${k.state === 'bad' ? 'bad' : 'warn'}"><strong>${k.state === 'bad' ? 'มีปัญหา' : 'ควรดู'}:</strong> ${esc(k.label)}${k.detail ? ` — ${esc(k.detail)}` : ''}</li>`).join('')}</ul>` : ''}</div>
         <button type="button" class="btn small" id="co-view">ดูแดชบอร์ดของบริษัทนี้</button></div>
       <nav class="tabs" aria-label="หัวข้อของบริษัท">${TABS.map(([k, l]) => `<a href="/v2/admin/companies/${id}/${k}" data-link ${k === tab ? 'aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>
       <div id="co-body"></div>`;
@@ -130,7 +149,7 @@
         <form id="co-key" class="inline-form" novalidate>
           <label class="sr" for="ck-in">FMH API key</label><input id="ck-in" type="password" autocomplete="off" spellcheck="false" placeholder="${key.configured ? 'ใส่ key ใหม่เพื่อเปลี่ยน' : 'fmh_rpt_...'}">
           <button class="btn primary small" type="submit">บันทึก key</button>
-          ${key.configured ? '<button class="btn danger small" type="button" id="ck-del">ลบ key</button>' : ''}
+          ${key.configured ? '<button class="btn small" type="button" id="ck-test">ทดสอบ key</button><button class="btn danger small" type="button" id="ck-del">ลบ key</button>' : ''}
         </form>
         <p class="err" id="ck-err" role="alert"></p><p class="ok" id="ck-ok" role="status"></p>
         ${key.configured ? `<fieldset class="adm-sync"><legend>ดึงข้อมูลจาก FMH อัตโนมัติ</legend>
@@ -139,7 +158,7 @@
         </fieldset>` : ''}
       </section>
       <section class="card adm-card"><h3>สถานะการดึงข้อมูล</h3>
-        ${sync.length ? `<div class="tablewrap"><table><thead><tr><th>รายงาน</th><th class="num">แถว</th><th>ดึงล่าสุด</th></tr></thead><tbody>${sync.map((r) => `<tr><td>${esc(r.cache_key)}</td><td class="num">${NF(r.rows_cached)}</td><td>${esc(fmtDateTime(r.synced_at))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ยังไม่เคยดึงข้อมูล</p>'}
+        ${sync.length ? `<div class="tablewrap"><table><thead><tr><th>รายงาน</th><th class="num">แถว</th><th>ดึงล่าสุด</th></tr></thead><tbody>${sync.map((r) => `<tr><td>${esc(sourceName(r.cache_key))}</td><td class="num">${NF(r.rows_cached)}</td><td>${esc(fmtDateTime(r.synced_at))}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">ยังไม่เคยดึงข้อมูล</p>'}
         <div class="edit-bar"><button class="btn small" type="button" id="co-sync">ดึงข้อมูลตอนนี้</button></div>
         <p class="muted small" id="sync-msg" role="status"></p>
       </section>`;
@@ -149,7 +168,8 @@
       const go = async () => {
         try {
           await api(`/api/admin/companies/${c.id}`, { method: 'PATCH', body: J({ name: f.name.value.trim(), status: f.status.value, plan_tier: f.plan_tier.value, data_source: f.data_source.value }) });
-          ctx.go(`/v2/admin/companies/${c.id}?saved=${Date.now()}`);
+          await ctx.refresh();
+          const ok = document.getElementById('ci-ok'); if (ok) { ok.textContent = 'บันทึกแล้ว'; ok.tabIndex = -1; ok.focus(); }
         } catch (err) { $('#ci-err', body).textContent = err.message; }
       };
       if (f.data_source.value !== c.data_source) ctx.confirmBox('เปลี่ยนแหล่งข้อมูล? ข้อมูลที่ดึงไว้ของบริษัทนี้จะถูกล้างแล้วดึงใหม่', go);
@@ -166,8 +186,20 @@
     });
     const del = $('#ck-del', body);
     if (del) del.addEventListener('click', () => ctx.confirmBox('ลบ FMH API key ของบริษัทนี้? ข้อมูลที่ดึงไว้แล้วยังอยู่ แต่จะไม่อัปเดตอีก', async () => {
-      await api(`/api/settings/fmh-key?company_id=${c.id}`, { method: 'DELETE' }); await overview(body, c, sync);
+      try { await api(`/api/settings/fmh-key?company_id=${c.id}`, { method: 'DELETE' }); await overview(body, c, sync); $('#ck-ok', body).textContent = 'ลบ key แล้ว'; }
+      catch (err) { $('#ck-err', body).textContent = err.message; }
     }));
+    const tk = $('#ck-test', body);
+    if (tk) tk.addEventListener('click', async () => {
+      tk.disabled = true; $('#ck-err', body).textContent = ''; $('#ck-ok', body).textContent = 'กำลังทดสอบกับ FMH…';
+      try {
+        const r = await api('/api/admin/fmh-probe', { method: 'POST', body: J({ company_id: c.id, probe: 'catalog' }) });
+        const x = r.result || {};
+        if (x.ok) $('#ck-ok', body).textContent = `key ใช้ได้ · FMH ตอบรายการรายงาน ${NF(x.count)} รายการ`;
+        else { $('#ck-ok', body).textContent = ''; $('#ck-err', body).textContent = `FMH ไม่รับ key นี้ (HTTP ${x.status || '?'})`; }
+      } catch (err) { $('#ck-ok', body).textContent = ''; $('#ck-err', body).textContent = err.message; }
+      tk.disabled = false;
+    });
     body.querySelectorAll('input[name="as"]').forEach((r) => r.addEventListener('change', () => {
       const save = async () => {
         try { await api(`/api/settings/auto-sync?company_id=${c.id}`, { method: 'PUT', body: J({ mode: r.value }) }); await overview(body, c, sync); $('#ck-ok', body).textContent = 'บันทึกโหมดดึงข้อมูลแล้ว'; }
@@ -177,7 +209,7 @@
       else save();
     }));
     $('#co-sync', body).addEventListener('click', async (e) => {
-      const b = e.target; b.disabled = true; b.textContent = 'กำลังดึง… (อาจใช้เวลาหลายนาที)';
+      const b = e.target; b.disabled = true; b.textContent = 'กำลังดึง…'; $('#sync-msg', body).textContent = 'อาจใช้เวลาหลายนาที ออกจากหน้านี้ได้ การดึงยังทำต่อบนเซิร์ฟเวอร์';
       try {
         const r = await api(`/api/admin/companies/${c.id}/sync`, { method: 'POST' });
         const res = r.results || [];

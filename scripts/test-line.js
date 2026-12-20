@@ -59,7 +59,7 @@ const mock = http.createServer((req, res) => {
   check('the code is single-use', (await groups.codesOf(id)).length === 0);
   check('a new group starts with no cards chosen', Array.isArray(gs1[0].watchers) && gs1[0].watchers.length === 0);
   // The rest of this test is about a group that gets every card.
-  await groups.updateGroup(id, gs1[0].id, { watchers: null });
+  await groups.updateGroup(id, gs1[0].id, { watchers: null, numbers: true });
   check('watchers null = every card', (await groups.groupsOf(id))[0].watchers === null);
   const nb = sent.length;
   await post([{ type: 'message', source: G1, replyToken: 'rx', message: { type: 'text', text: 'hello' } }]);

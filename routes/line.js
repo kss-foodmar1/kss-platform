@@ -109,31 +109,70 @@ router.delete('/companies/:id/bots/:bid', companyAccess, kssOnly, send(async (re
 
 // Notion 24 (Sukit): KSS connects and disconnects each company's own LINE OA from the v2 settings page.
 //   POST   /api/line/companies/:id/oa   { channel_secret, access_token, add_friend_url? } connect + set the webhook
+//   PUT    /api/line/companies/:id/oa   { channel_secret, access_token } new keys for the same OA; groups stay
 //   DELETE /api/line/companies/:id/oa   { confirm: 'ถอน LINE' } stop everything, forget keys, groups and codes
+// The webhook address always comes from PUBLIC_BASE_URL, never from the request's Host header.
+const hookBase = () => (process.env.PUBLIC_BASE_URL ? (/^https?:\/\//.test(process.env.PUBLIC_BASE_URL) ? process.env.PUBLIC_BASE_URL : `https://${process.env.PUBLIC_BASE_URL}`).replace(/\/$/, '') : null);
+async function checkKeys(token, companyId, keepBotId = null) {
+  const t = String(token || '').trim();
+  if (!t) return { error: 'ใส่ Channel access token', code: 400 };
+  const r = await require('../lib/lineApi').checkToken(t);
+  if (r.unreachable) return { error: 'ติดต่อ LINE ไม่ได้ตอนนี้ ลองใหม่อีกครั้ง', code: 503 };
+  if (!r.ok || !r.info || !r.info.basicId) return { error: 'LINE ไม่รับ Channel access token นี้ ตรวจว่าคัดลอกครบ และเป็นของ OA ที่เปิด Messaging API แล้ว', code: 400 };
+  // One OA serves one company only: keys pasted on the wrong company must not send its messages.
+  const [other] = await pool.query(`SELECT b.company_id, c.name FROM line_bots b LEFT JOIN companies c ON c.id = b.company_id WHERE b.kind = 'special' AND b.basic_id = ? AND (b.company_id <> ? OR b.id <> COALESCE(?, -1))`, [r.info.basicId, companyId, keepBotId]);
+  const clash = other.find((o) => o.company_id !== companyId);
+  if (clash) return { error: `OA นี้ (${r.info.basicId}) เชื่อมกับบริษัท ${clash.name || clash.company_id} อยู่แล้ว ตรวจว่าเลือกบริษัทถูก`, code: 409 };
+  return { info: r.info };
+}
+async function ownBot(companyId) {
+  const [[b]] = await pool.query(`SELECT * FROM line_bots WHERE kind = 'special' AND company_id = ? ORDER BY id LIMIT 1`, [companyId]);
+  return b || null;
+}
 router.post('/companies/:id/oa', companyAccess, kssOnly, send(async (req, res) => {
   const b = req.body || {};
-  const [own] = await require('../db/pool').query(`SELECT id FROM line_bots WHERE kind = 'special' AND company_id = ?`, [req.companyId]);
-  if (own.length) return res.status(409).json({ error: 'บริษัทนี้เชื่อม LINE OA อยู่แล้ว ถอนก่อนถ้าจะเปลี่ยน OA' });
-  const bot = await line.bots.addSpecial(req.companyId, { name: b.name || 'LINE OA', channel_secret: b.channel_secret, access_token: b.access_token, add_friend_url: b.add_friend_url, monthly_quota: b.monthly_quota });
-  if (!bot.basic_id) {
-    await line.bots.removeSpecial(req.companyId, bot.id);
-    return res.status(400).json({ error: 'LINE ไม่รับ Channel access token นี้ ตรวจว่าคัดลอกครบ และเป็นของ OA ที่เปิด Messaging API แล้ว' });
+  const base = hookBase();
+  if (!base) return res.status(500).json({ error: 'ยังไม่ได้ตั้ง PUBLIC_BASE_URL บนเซิร์ฟเวอร์ จึงตั้ง webhook ให้ไม่ได้ แจ้งผู้ดูแลระบบ' });
+  if (await ownBot(req.companyId)) return res.status(409).json({ error: 'บริษัทนี้เชื่อม LINE OA อยู่แล้ว ใช้ "เปลี่ยนคีย์" หรือถอนก่อนถ้าจะเปลี่ยน OA' });
+  if (!String(b.channel_secret || '').trim()) return res.status(400).json({ error: 'ใส่ Channel secret' });
+  const chk = await checkKeys(b.access_token, req.companyId);
+  if (chk.error) return res.status(chk.code).json({ error: chk.error });
+  const bot = await line.bots.addSpecial(req.companyId, { name: chk.info.displayName || 'LINE OA', channel_secret: b.channel_secret, access_token: b.access_token, add_friend_url: b.add_friend_url, monthly_quota: b.monthly_quota });
+  const hook = await require('../lib/lineApi').setWebhook(String(b.access_token).trim(), `${base}/api/webhooks/line/${bot.webhook_key}`);
+  if (hook.status === 401) { // our endpoint refused LINE's signature: the secret is not this OA's
+    await pool.query(`DELETE FROM line_bots WHERE id = ?`, [bot.id]);
+    return res.status(400).json({ error: 'Channel secret ไม่ตรงกับ OA นี้ คัดลอกใหม่จาก LINE Developers แท็บ Basic settings' });
   }
-  if (!b.name && bot.display_name) await line.bots.updateSpecial(req.companyId, bot.id, { name: bot.display_name });
-  const hook = await require('../lib/lineApi').setWebhook(line.bots.keysOf(bot).token, `${baseUrl(req)}/api/webhooks/line/${bot.webhook_key}`);
-  console.log(JSON.stringify({ evt: 'line_oa_connected', company: req.companyId, bot: bot.id, by: req.user.id, webhook: hook.set, tested: hook.tested }));
+  console.log(JSON.stringify({ evt: 'line_oa_connected', company: req.companyId, bot: bot.id, oa: chk.info.basicId, by: req.user.id, webhook: hook.set, tested: hook.tested }));
+  res.json({ ...(await viewOf(req)), webhook: hook });
+}));
+router.put('/companies/:id/oa', companyAccess, kssOnly, send(async (req, res) => {
+  const b = req.body || {};
+  const base = hookBase();
+  if (!base) return res.status(500).json({ error: 'ยังไม่ได้ตั้ง PUBLIC_BASE_URL บนเซิร์ฟเวอร์ แจ้งผู้ดูแลระบบ' });
+  const bot = await ownBot(req.companyId);
+  if (!bot) return res.status(404).json({ error: 'บริษัทนี้ยังไม่ได้เชื่อม LINE OA' });
+  if (!String(b.channel_secret || '').trim()) return res.status(400).json({ error: 'ใส่ Channel secret' });
+  const chk = await checkKeys(b.access_token, req.companyId, bot.id);
+  if (chk.error) return res.status(chk.code).json({ error: chk.error });
+  if (bot.basic_id && chk.info.basicId !== bot.basic_id) return res.status(409).json({ error: `คีย์นี้เป็นของ OA อื่น (${chk.info.basicId}) ไม่ใช่ ${bot.basic_id} ถ้าจะเปลี่ยน OA ให้ถอนแล้วเชื่อมใหม่` });
+  const old = { s: bot.channel_secret_enc, t: bot.access_token_enc };
+  await line.bots.updateSpecial(req.companyId, bot.id, { channel_secret: b.channel_secret, access_token: b.access_token });
+  const hook = await require('../lib/lineApi').setWebhook(String(b.access_token).trim(), `${base}/api/webhooks/line/${bot.webhook_key}`);
+  if (hook.status === 401) {
+    await pool.query(`UPDATE line_bots SET channel_secret_enc = ?, access_token_enc = ? WHERE id = ?`, [old.s, old.t, bot.id]);
+    return res.status(400).json({ error: 'Channel secret ไม่ตรงกับ OA นี้ คีย์เดิมยังใช้อยู่' });
+  }
+  console.log(JSON.stringify({ evt: 'line_oa_keys_changed', company: req.companyId, bot: bot.id, by: req.user.id, webhook: hook.set, tested: hook.tested }));
   res.json({ ...(await viewOf(req)), webhook: hook });
 }));
 router.delete('/companies/:id/oa', companyAccess, kssOnly, send(async (req, res) => {
   if ((req.body || {}).confirm !== 'ถอน LINE') return res.status(400).json({ error: 'ยืนยันด้วยคำว่า ถอน LINE' });
-  const pool = require('../db/pool');
   const [own] = await pool.query(`SELECT id FROM line_bots WHERE kind = 'special' AND company_id = ?`, [req.companyId]);
-  for (const o of own) {
-    const [gs] = await pool.query(`SELECT id FROM line_groups WHERE bot_id = ?`, [o.id]);
-    for (const g of gs) await line.groups.removeGroup(req.companyId, g.id);
-    await pool.query(`DELETE FROM line_bind_codes WHERE bot_id = ?`, [o.id]);
-    await line.bots.removeSpecial(req.companyId, o.id);
-  }
+  // One statement: groups, bind codes and delivery memory go with the bot (ON DELETE CASCADE),
+  // so a failure leaves everything as it was. LINE has no API to switch "Use webhook" off;
+  // after this our endpoint answers 404 to that OA.
+  await pool.query(`DELETE FROM line_bots WHERE kind = 'special' AND company_id = ?`, [req.companyId]);
   console.log(JSON.stringify({ evt: 'line_oa_disconnected', company: req.companyId, bots: own.map((o) => o.id), by: req.user.id }));
   res.json(await viewOf(req));
 }));

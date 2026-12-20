@@ -245,3 +245,12 @@ a.btn { text-decoration: none; }
 .hook { margin-top: 10px; display: grid; gap: 4px; font-size: 0.9em; }
 .hook-row { display: flex; gap: 8px; }
 .hook-row input { flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: 0.9em ui-monospace, monospace; }
+.oa-acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.oa-acts .btn, .oa-box .btn { min-height: 44px; }
+label.check { display: flex; gap: 6px; align-items: center; }
+.adm-pick > summary { display: none; }
+@media (max-width: 759px) { .adm-pick > summary { display: block; cursor: pointer; padding: 12px; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); } }
+.issues { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; font-size: 0.9em; }
+.issues li { padding: 6px 10px; border-radius: 6px; }
+.issues li.bad { background: var(--bad-soft); color: var(--bad); }
+.issues li.warn { background: var(--warn-soft); color: var(--warn); }
