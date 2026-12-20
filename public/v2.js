@@ -822,6 +822,15 @@
   });
   $('#logout').addEventListener('click', async () => { await fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }); location.href = '/v2'; });
   $('#modal-close').addEventListener('click', closeModal);
+  // Account menu (top right): change password, sign out.
+  (function acctMenu() {
+    const b = $('#acct-btn'), m = $('#acct-menu');
+    const set = (open) => { m.hidden = !open; b.setAttribute('aria-expanded', String(open)); if (open) m.querySelector('button').focus(); };
+    b.addEventListener('click', (e) => { e.stopPropagation(); set(m.hidden); });
+    document.addEventListener('click', (e) => { if (!e.target.closest('.acct')) set(false); });
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape') { set(false); b.focus(); } });
+    m.addEventListener('click', () => set(false));
+  })();
   $('#pw-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const a1 = $('#pw-new').value, a2 = $('#pw-new2').value;
