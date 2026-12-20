@@ -695,11 +695,15 @@
       userId: state.user.id, isKss: true, isAdmin: true,
       openModal, closeModal, errorBox, confirmBox, go, setGuard: (fn) => { guard = fn; }, refresh: () => pageAdmin(path),
       // Open one company's dashboards from its admin page.
-      viewCompany: (id, name) => {
+      viewCompany: (id, name, to = '/v2/dashboards') => {
         const sel = $('#company-pick');
         if (sel && [...sel.options].every((o) => o.value !== String(id))) sel.insertAdjacentHTML('beforeend', `<option value="${id}">${esc(name)}</option>`);
-        if (sel) { sel.value = String(id); sel.dispatchEvent(new Event('change')); }
-        go('/v2/dashboards');
+        // Switch company without the picker's own reload, then go straight to the page asked for.
+        state.companyId = String(id); state.companyName = name; store.set('company', String(id));
+        if (sel) sel.value = String(id);
+        state.filters.branch = ''; state.filters.supplier = ''; loadFilterLists();
+        if (/[?&]edit=1/.test(to)) editing = true;
+        go(to.replace(/\?edit=1$/, ''));
       },
     }, path);
   }

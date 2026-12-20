@@ -411,3 +411,9 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .legacy .line-add-row input { padding: 7px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .legacy .line-reset { border-color: var(--danger-line); }
 .legacy .line-reset h2 { color: var(--danger-ink); }
+.legacy .sup-list, .legacy .sup-open, .legacy .sup-done { display: grid; gap: 8px; }
+.legacy .ss-flash:empty, .legacy .news-msg:empty, .legacy .pay-msg:empty, .legacy .sub-msg:empty { display: none; }
+.legacy .ss-note-input { width: 100%; min-width: 0; }
+.legacy .online-pay { margin-top: 12px; padding: 12px 14px; border: 1px dashed var(--line-strong); border-radius: 8px; }
+.legacy .lr-confirm { min-width: 0; flex: 1 1 200px; }
+.legacy h2 { font-size: 1.05rem; margin: 0 0 10px; }

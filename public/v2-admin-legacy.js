@@ -18,7 +18,7 @@
   }
   const adminState = { meta: null, templates: [], selected: null, companies: null, focus: null };
   // Old in-console navigation, now addresses in /v2/admin.
-  const TAB = { overview: 'overview', data: 'pos', line: 'line', billing: 'billing', support: 'support', users: 'users', dashboards: 'overview' };
+  const TAB = { overview: 'overview', data: 'pos', line: 'line', billing: 'billing', support: 'support', users: 'users', dashboards: 'dashboards', files: 'files', fmh: 'files' };
   const VIEW = { home: '', support: 'support', 'self-serve': 'self-serve', news: 'news', fmh: 'fmh', line: 'line', staff: 'staff' };
   function openCompanyTab(id, tab) { go(`/v2/admin/companies/${id}/${TAB[tab] || 'overview'}`); }
   function renderAdminMain() {
@@ -189,7 +189,7 @@ async function renderAdminHome(main, shown = 25, filter = null) {
         : '<p class="ops-empty">ไม่มีบริษัทที่ต้องดูแลตอนนี้ ทุกบริษัทเชื่อมข้อมูลปกติ และไม่มีเรื่องค้าง</p>'}
     </section>`;
   main.querySelectorAll('.ops-inbox-item').forEach((b) => b.addEventListener('click', () => { adminState.selected = { type: b.dataset.view }; renderAdminMain(); }));
-  const open = (i, key) => openCompanyTab(d.queue[i].company_id, key ? ({ fmh: 'overview', pos: 'data', line: 'line', plan: 'billing' }[key] || 'overview') : 'overview');
+  const open = (i, key) => openCompanyTab(d.queue[i].company_id, key ? ({ fmh: 'files', pos: 'data', line: 'line', plan: 'billing' }[key] || 'overview') : 'overview');
   main.querySelectorAll('.ops-q-name').forEach((b) => b.addEventListener('click', () => open(Number(b.dataset.i))));
   main.querySelectorAll('.ops-q-go').forEach((b) => b.addEventListener('click', () => open(Number(b.dataset.i), b.dataset.k)));
   main.querySelectorAll('[data-f]').forEach((b) => b.addEventListener('click', () => renderAdminHome(main, 25, b.dataset.f)));

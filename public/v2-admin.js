@@ -21,6 +21,7 @@
   };
   const TABS = [
     ['overview', 'ภาพรวม'],
+    ['dashboards', 'แดชบอร์ด'],
     ['users', 'ผู้ใช้'],
     ['line', 'LINE'],
     ['pos', 'ยอดขาย POS'],
@@ -143,6 +144,7 @@
     const inner = $('#co-body', body);
     const sctx = { ...ctx, companyId: id, companyName: c.name, isKss: true, isAdmin: true };
     if (tab === 'overview') return overview(inner, c, data.sync_status || []);
+    if (tab === 'dashboards') return boards(inner, id, c.name);
     if (tab === 'billing') return window.V2Legacy.billing(inner, ctx, id);
     if (tab === 'support') return window.V2Legacy.support(inner, ctx, id);
     // LINE cards page of a group keeps the admin address: /v2/admin/companies/<id>/line/<gid>.
@@ -241,5 +243,29 @@
     });
   }
 
+  // A company's 2.0 dashboards: KSS opens one to arrange its charts for the customer, or adds / removes one.
+  async function boards(body, id, name) {
+    const d = await api(`/api/v2/dashboards?company_id=${id}`);
+    const list = d.dashboards || [];
+    body.innerHTML = `
+      <div class="sec-head"><div><h3>แดชบอร์ดของ ${esc(name)}</h3><p class="muted">กด "เปิดเพื่อจัด" แล้วใช้ "จัดการแดชบอร์ด" เพิ่ม ย้าย หรือเอากราฟออกแทนลูกค้า ทุกคนในบริษัทนั้นเห็นการเปลี่ยนทันที</p></div>
+        <button type="button" class="btn primary small" id="b-new">+ แดชบอร์ดใหม่</button></div>
+      ${list.length ? `<ul class="ln-list">${list.map((b) => `<li class="ln-row" data-b="${b.id}"><div class="ln-main"><strong>${esc(b.name)}</strong><span class="muted">${(b.items || []).length} กราฟ</span></div>
+        <button type="button" class="btn small" data-open>เปิดเพื่อจัด</button><button type="button" class="btn small danger" data-del>ลบ</button></li>`).join('')}</ul>` : '<p class="muted">ยังไม่มีแดชบอร์ด</p>'}
+      <p class="err" id="b-err" role="alert"></p>`;
+    const open = (bid, edit) => ctx.viewCompany(id, name, `/v2/dashboards/${bid}${edit ? '?edit=1' : ''}`);
+    body.querySelectorAll('[data-open]').forEach((x) => x.addEventListener('click', () => open(x.closest('[data-b]').dataset.b, true)));
+    body.querySelectorAll('[data-del]').forEach((x) => x.addEventListener('click', () => {
+      const b = list.find((y) => String(y.id) === x.closest('[data-b]').dataset.b);
+      ctx.confirmBox(`ลบแดชบอร์ด "${b.name}" ของ ${name}? รายงานไม่ถูกลบ`, async () => {
+        try { await api(`/api/v2/dashboards/${b.id}?company_id=${id}`, { method: 'DELETE' }); await boards(body, id, name); }
+        catch (e) { $('#b-err', body).textContent = e.message; }
+      });
+    }));
+    $('#b-new', body).addEventListener('click', async () => {
+      try { const n = await api(`/api/v2/dashboards?company_id=${id}`, { method: 'POST', body: J({ name: 'แดชบอร์ดใหม่', items: [] }) }); open(n.id, true); }
+      catch (e) { $('#b-err', body).textContent = e.message; }
+    });
+  }
   window.V2Admin = { render };
 })();
