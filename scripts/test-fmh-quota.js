@@ -39,12 +39,17 @@ async function main() {
   const [r] = await pool.query(`INSERT INTO companies (name, status, fmh_api_key_enc) VALUES ('Quota Test', 'active', ?)`, [encrypt('fmh_rpt_test')]);
   const cid = r.insertId;
   const sorted = (rows) => rows.map((x) => JSON.stringify(x)).sort();
-  const truth = () => sorted(LINES.filter((l) => l.order_date.slice(0, 10) >= day(80)).map(bkkRowDates)); // the cache keeps Bangkok wall time
+  // What a full pull of the sync window would return, as the fake server filters (UTC day of order_date).
+  const win = cache._syncWindow();
+  const inWin = (l) => l.order_date.slice(0, 10) >= win.start && l.order_date.slice(0, 10) <= win.end;
+  const truth = () => sorted(LINES.filter(inWin).map(bkkRowDates)); // the cache keeps Bangkok wall time
+  const fullCount = LINES.filter(inWin).length;
+  const W = cache.SYNC_WINDOW_DAYS;
 
-  await ok('first sync is a full 80-day pull', async () => {
+  await ok('first sync is a full pull of the sync window', async () => {
     served = 0;
     const res = await withTrigger('admin', () => cache.syncOne(cid, 'purchase-analysis'));
-    assert.strictEqual(res.mode, 'full'); assert.strictEqual(served, 2000);
+    assert.strictEqual(res.mode, 'full'); assert.strictEqual(served, fullCount);
   });
   await ok('next sync is incremental: ~21 days of rows, cache identical to a full pull', async () => {
     served = 0;
@@ -67,10 +72,11 @@ async function main() {
     const res = await cache.syncOne(cid, 'purchase-analysis');
     assert.deepStrictEqual(sorted(res.data), truth());
   });
-  await ok('a change to a 40-day-old PO waits for the full refresh, which then catches it', async () => {
-    LINES.filter((l) => l.po_number === 'PO-40-0').forEach((l) => (l.invoice_total = 7));
+  await ok('a change to a PO older than the incremental re-read waits for the full refresh, which then catches it', async () => {
+    const old = `PO-${W - 3}-0`; // inside the window, outside the 21-day re-read
+    LINES.filter((l) => l.po_number === old).forEach((l) => (l.invoice_total = 7));
     let res = await cache.syncOne(cid, 'purchase-analysis');
-    assert.strictEqual(res.data.filter((l) => l.po_number === 'PO-40-0' && l.invoice_total === 7).length, 0);
+    assert.strictEqual(res.data.filter((l) => l.po_number === old && l.invoice_total === 7).length, 0);
     await pool.query(`UPDATE fmh_report_cache SET quota_json = JSON_SET(quota_json, '$.full_synced_at', ?) WHERE company_id = ?`, [new Date(Date.now() - 15 * 86400000).toISOString(), cid]);
     res = await cache.syncOne(cid, 'purchase-analysis');
     assert.strictEqual(res.mode, 'full');
@@ -106,7 +112,7 @@ async function main() {
   await ok('usage log attributes rows to what triggered them', async () => {
     const u = await usageSummary(cid);
     const t = Object.fromEntries(u.by_trigger.map((x) => [x.trig, x.rows_fetched]));
-    assert.strictEqual(t.admin, 2000); assert.ok(t.cron > 0 && t.cron <= 22 * 25);
+    assert.strictEqual(t.admin, fullCount); assert.ok(t.cron > 0 && t.cron <= 22 * 25);
     assert.ok(u.by_pull.some((p) => p.pull_key === 'purchase_analysis/purchase_analysis_table|product'));
   });
   await ok('mergeIncremental: timezone-edge duplicates of the same PO never double', () => {
