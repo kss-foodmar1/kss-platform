@@ -131,7 +131,20 @@ app.use('/api/webhooks/line', require('./routes/line').webhookRouter);
 app.use('/api/webhooks/eats365', require('./routes/eats365Webhook').router);
 app.use('/webhook', require('./routes/eats365Webhook').router); // Eats365 calls <host>/webhook/<event>
 app.use('/api/line', require('./routes/line').router);
+app.use('/api/v2', require('./routes/v2'));
 app.get('/health', (req, res) => res.json({ ok: true }));
+
+// Dashboard 2.0 (built alongside the current app; switched over when ready).
+const V2_HTML = (() => {
+  const raw = fs.readFileSync(path.join(__dirname, 'public', 'v2.html'), 'utf8');
+  let v = ASSET_VERSION;
+  try { v = Math.floor(Math.max(...['v2.js', 'v2.css', 'v2.html'].map((f) => fs.statSync(path.join(__dirname, 'public', f)).mtimeMs))).toString(36); } catch { /* per-boot version */ }
+  return raw.replace(/(src|href)="\/(v2\.js|v2\.css)"/g, `$1="/$2?v=${v}"`);
+})();
+app.get(['/v2', '/v2/*'], (req, res) => {
+  res.set('Cache-Control', 'no-cache, must-revalidate');
+  res.type('html').send(V2_HTML);
+});
 
 // SPA fallback: any non-API route serves the app shell.
 app.get('*', (req, res, next) => {

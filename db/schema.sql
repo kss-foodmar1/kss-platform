@@ -718,3 +718,18 @@ CREATE TABLE IF NOT EXISTS marketing_actual_month (
   FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
   FOREIGN KEY (upload_id) REFERENCES marketing_uploads(id) ON DELETE CASCADE
 ) DEFAULT CHARSET=utf8mb4;
+
+-- Dashboard 2.0 (lib/v2Reports.js): a company's dashboards of ready-made
+-- report charts. items_json: [{ report, chart }] in grid order.
+CREATE TABLE IF NOT EXISTS v2_dashboards (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  company_id INT NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  items_json TEXT NOT NULL,
+  sort_order INT NOT NULL DEFAULT 0,
+  created_by INT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX (company_id),
+  FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+) DEFAULT CHARSET=utf8mb4;
