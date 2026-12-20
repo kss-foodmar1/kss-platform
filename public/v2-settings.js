@@ -619,13 +619,14 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       flash = 'ไม่พบกลุ่มนี้แล้ว';
     }
     // Each company uses its own OA only (Notion 24): the KSS central bot is never offered here.
-    const bot = (v.bots || []).find((b) => b.kind !== 'central') || null;
+    const bot = (v.bots || []).find((b) => b.kind !== 'central') || (v.company_status === 'demo' ? (v.bots || []).find((b) => b.kind === 'central') : null) || null;
+    const central = !!(bot && bot.kind === 'central');
     const ready = !!(bot && bot.ready);
     body.innerHTML = `
       <div class="sec-head"><div><h2>กลุ่ม LINE</h2><p class="muted">ข้อความจากแดชบอร์ดส่งเข้ากลุ่มเหล่านี้ทุกเช้า ผ่าน LINE OA ของบริษัท${bot && bot.display_name ? ` (${esc(bot.display_name)})` : ''}</p></div>
         <button type="button" class="btn primary" id="ln-add" ${ready ? '' : 'disabled'}>+ เพิ่มกลุ่ม</button></div>
       <div class="oa-box">${bot
-        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p>${ctx.isKss && bot.webhook_url ? `<div class="hook"><label for="oa-hook">Webhook URL (วางใน LINE Developers › Messaging API › Webhook settings แล้วเปิด Use webhook)</label><div class="hook-row"><input id="oa-hook" readonly value="${esc(bot.webhook_url)}"><button type="button" class="btn small" id="oa-copy">คัดลอก</button></div></div>` : ''}</div>${ctx.isKss ? '<div class="oa-acts"><button type="button" class="btn small" id="oa-keys">เปลี่ยนคีย์</button><button type="button" class="btn danger small" id="oa-off">ถอน LINE</button></div>' : ''}`
+        ? `<div><strong>LINE OA ของบริษัท</strong><p class="muted">${esc(bot.display_name || bot.name)}${bot.basic_id ? ` · ${esc(bot.basic_id)}` : ''} · ${ready ? 'เชื่อมแล้ว' : 'ปิดอยู่'}${bot.last_event_at ? ' · LINE ติดต่อเข้ามาล่าสุด ' + esc(fmtDateTime(bot.last_event_at)) : ' · LINE ยังไม่เคยติดต่อเข้ามา'}</p>${ctx.isKss && bot.webhook_url ? `<div class="hook"><label for="oa-hook">Webhook URL (วางใน LINE Developers › Messaging API › Webhook settings แล้วเปิด Use webhook)</label><div class="hook-row"><input id="oa-hook" readonly value="${esc(bot.webhook_url)}"><button type="button" class="btn small" id="oa-copy">คัดลอก</button></div></div>` : ''}</div>${ctx.isKss && !central ? '<div class="oa-acts"><button type="button" class="btn small" id="oa-keys">เปลี่ยนคีย์</button><button type="button" class="btn danger small" id="oa-off">ถอน LINE</button></div>' : ''}${central ? '<p class="muted small">บริษัทตัวอย่างใช้ LINE OA กลางของ KSS (ตั้งคีย์ที่หน้า Admin เดิม)</p>' : ''}`
         : `<div><strong>LINE OA ของบริษัท</strong><p class="muted">ยังไม่ได้เชื่อม ${ctx.isKss ? 'ใส่คีย์จาก LINE Developers เพื่อเชื่อม' : 'ทีม KSS จะเชื่อมให้ก่อนเริ่มใช้ ระหว่างนี้ระบบจะไม่ส่งข้อความใดๆ'}</p></div>${ctx.isKss ? '<button type="button" class="btn primary small" id="oa-on">เชื่อม LINE OA</button>' : ''}`}</div>
       ${flash ? `<p class="banner info" role="status">${esc(flash)}</p>` : ''}
       <ul class="ln-list">${(v.groups || []).map((g) => `

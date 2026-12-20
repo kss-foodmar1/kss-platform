@@ -43,7 +43,11 @@ async function companyAccess(req, res, next) {
   next();
 }
 const intParam = (v) => { const n = Number(v); return Number.isInteger(n) && n > 0 ? n : 0; };
-const viewOf = async (req) => ({ ...(await line.publicView(req.companyId, baseUrl(req), { kss: isKss(req) })), is_kss: isKss(req) });
+// company_status: KSS's own demo companies may use the KSS central OA (Notion 24); customers use their own.
+const viewOf = async (req) => {
+  const [[c]] = await pool.query(`SELECT status FROM companies WHERE id = ?`, [req.companyId]);
+  return { ...(await line.publicView(req.companyId, baseUrl(req), { kss: isKss(req) })), is_kss: isKss(req), company_status: c ? c.status : null };
+};
 const send = (fn) => wrap(async (req, res) => {
   try { await fn(req, res); } catch (err) { if (err.status) return res.status(err.status).json({ error: err.message }); throw err; }
 });
