@@ -28,7 +28,7 @@ const mock = http.createServer((req, res) => {
   const SECRET = 'test-secret-abc123', TOKEN = 'test-token-xyz789';
   const bots = line.bots, groups = line.groups;
   const v0 = await line.publicView(id, 'https://x.test', { kss: true });
-  check('no special bot yet: only the central bot is listed', v0.bots.length === 1 && v0.bots[0].kind === 'central' && v0.groups.length === 0 && v0.ready === false);
+  check('no own OA yet: no bot is offered (KSS central OA retired)', v0.bots.length === 0 && v0.groups.length === 0 && v0.ready === false);
   const bot = await bots.addSpecial(id, { name: 'บอทเทส', channel_secret: SECRET, access_token: TOKEN, monthly_quota: 300 });
   await line.save(id, { enabled: true });
   const [[row]] = await pool.query(`SELECT * FROM line_bots WHERE id = ?`, [bot.id]);
