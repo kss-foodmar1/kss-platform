@@ -74,8 +74,8 @@ const mock = http.createServer((req, res) => {
   const q1 = await line.publicView(id, 'https://x.test');
   const qb = q1.quota.bots.find((x) => x.bot_id === bot.id);
   check('quota counts the push, charging a middling size when LINE will not say how big the group is', qb.used >= 1 && qb.used === bots.DEFAULT_MEMBERS() && qb.limit === 300 && q1.groups[0].used === qb.used, JSON.stringify(qb));
-  check('digest pushed to the group as one flex message', a1.sent && a1.count >= 7 && p.url === '/v2/bot/message/push' && p.body.to === 'Gexec1' && p.body.messages.length === 1 && p.body.messages[0].type === 'flex', JSON.stringify(a1));
-  check('digest carries all three findings and the dashboard button', /สิ่งที่ควรดูวันนี้/.test(flexStr) && flexStr.includes('สาขา บางนา') && flexStr.includes('กุ้งขาว') && flexStr.includes('https://app.test/'));
+  check('digest pushed to the group as one flex message', a1.sent && a1.count >= 7 && p.url === '/v2/bot/message/push' && p.body.to === 'Gexec1' && p.body.messages.length <= 2 && p.body.messages.every((m) => m.type === 'flex'), JSON.stringify(a1)); // 2.0: the Awaiting GRN board rides in the same push
+  check('digest carries all three findings and no link button (Dashboard 2.0)', /สิ่งที่ควรดูวันนี้/.test(flexStr) && flexStr.includes('สาขา บางนา') && flexStr.includes('กุ้งขาว') && !flexStr.includes('"type":"uri"'));
   check('digest leaves out what is normal or below the baht floor', !flexStr.includes('สาขา สยาม:') && !flexStr.includes('มะนาว'));
   check('stale PO / SO are summarised (count, value, oldest) with the oldest few', /PO รับของแล้ว ยังไม่ปิด: \d+ ใบ · ฿[\d,]+ · เก่าสุด \d+ วัน/.test(flexStr) && /SO ครัวกลางค้างไม่ปิด: 3 ใบ/.test(flexStr) && /และอีก \d+ ใบใน Dashboard/.test(flexStr));
   const n = sent.filter((x) => x.url === '/v2/bot/message/push').length;
