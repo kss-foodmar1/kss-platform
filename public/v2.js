@@ -679,10 +679,29 @@
       closeModal(); pageDashboards(cur.id);
     });
   }
-  function confirmBox(msg, fn) {
+  function confirmBox(msg, fn, onNo) {
     openModal('ยืนยัน', `<p>${esc(msg)}</p><div class="edit-bar"><button id="cf-yes" class="btn danger">ยืนยัน</button><button id="cf-no" class="btn">ยกเลิก</button></div>`);
-    $('#cf-no').addEventListener('click', closeModal);
+    $('#cf-no').addEventListener('click', () => { closeModal(); if (onNo) onNo(); });
     $('#cf-yes').addEventListener('click', async () => { closeModal(); await fn(); });
+  }
+  // ---------- KSS admin (public/v2-admin.js) ----------
+  async function pageAdmin(path) {
+    setNav('admin');
+    destroyCharts();
+    if (drawerOpen()) hideDrawer();
+    $('.filters').hidden = true;
+    if (state.user.role !== 'kss_superadmin') { main().innerHTML = '<div class="empty"><p>หน้านี้สำหรับทีม KSS เท่านั้น</p></div>'; return; }
+    await window.V2Admin.render(main(), {
+      userId: state.user.id, isKss: true, isAdmin: true,
+      openModal, closeModal, errorBox, confirmBox, go, setGuard: (fn) => { guard = fn; },
+      // Open one company's dashboards from its admin page.
+      viewCompany: (id, name) => {
+        const sel = $('#company-pick');
+        if (sel && [...sel.options].every((o) => o.value !== String(id))) sel.insertAdjacentHTML('beforeend', `<option value="${id}">${esc(name)}</option>`);
+        if (sel) { sel.value = String(id); sel.dispatchEvent(new Event('change')); }
+        go('/v2/dashboards');
+      },
+    }, path);
   }
   // ---------- settings (public/v2-settings.js) ----------
   async function pageSettings(section, sub) {
@@ -710,6 +729,7 @@
       else if (p === '/v2/reports') await pageReports();
       else if ((m = p.match(/^\/v2\/dashboards\/(\d+)$/))) await pageDashboards(m[1]);
       else if ((m = p.match(/^\/v2\/settings(?:\/([\w-]+))?(?:\/(\d+))?$/))) await pageSettings(m[1], m[2]);
+      else if ((m = p.match(/^\/v2\/admin(?:\/(.*))?$/))) await pageAdmin((m[1] || '').split('/').filter(Boolean));
       else await pageDashboards(null);
     } catch (e) {
       errorBox(main(), e, route);
@@ -770,6 +790,7 @@
     $('#login').hidden = true; $('#app').hidden = false;
     $('#who-name').textContent = `${state.user.display_name || state.user.email}${state.user.company_name ? ' · ' + state.user.company_name : ''}`;
     if (state.user.role === 'kss_superadmin') {
+      $('#nav-admin').hidden = false;
       const sel = $('#company-pick');
       try {
         const r = await fetch('/api/admin/companies', { credentials: 'same-origin' });

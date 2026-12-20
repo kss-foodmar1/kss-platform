@@ -219,3 +219,25 @@ body.with-drawer main, body.with-drawer .filters { margin-right: 400px; }
 .oa-box p { margin: 4px 0 0; }
 .steps { margin: 0 0 12px; padding-left: 20px; display: grid; gap: 6px; }
 textarea { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); resize: vertical; }
+
+.adm-nav input[type=search] { width: 100%; margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; }
+.adm-nav #adm-list { display: grid; gap: 2px; max-height: 70vh; overflow: auto; }
+.adm-co { display: grid; gap: 2px; }
+.adm-co[hidden] { display: none; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.dot.ok { background: var(--ok); } .dot.off { background: var(--line-strong); }
+.small { font-size: 0.85em; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin: 8px 0 16px; }
+.tabs a { padding: 10px 14px; text-decoration: none; color: var(--muted); border-bottom: 2px solid transparent; min-height: 44px; box-sizing: border-box; }
+.tabs a[aria-current="page"] { color: var(--fg); border-bottom-color: var(--accent, #BE4229); font-weight: 600; }
+.adm-card { padding: 16px 18px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.adm-card h3 { margin: 0 0 10px; }
+.form-grid { display: grid; gap: 6px; max-width: 480px; }
+.inline-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.inline-form input { flex: 1 1 240px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; }
+.adm-sync { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin-top: 12px; display: grid; gap: 8px; }
+.adm-sync .radio { display: flex; gap: 8px; align-items: flex-start; }
+.adm-sync .radio span { display: grid; }
+.ok { color: var(--ok); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+a.btn { text-decoration: none; }
