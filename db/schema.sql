@@ -721,7 +721,7 @@ CREATE TABLE IF NOT EXISTS marketing_actual_month (
 
 -- Dashboard 2.0 (lib/v2Reports.js): a company's dashboards of ready-made
 -- report charts. items_json: [{ report, chart }] in grid order.
-CREATE TABLE IF NOT EXISTS v2_dashboards (
+CREATE TABLE IF NOT EXISTS v2_boards (
   id INT AUTO_INCREMENT PRIMARY KEY,
   company_id INT NOT NULL,
   name VARCHAR(120) NOT NULL,

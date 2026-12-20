@@ -75,7 +75,7 @@ const shape = (d) => ({ id: d.id, name: d.name, items: JSON.parse(d.items_json |
 let tableChecked = false;
 async function ensureTable() {
   if (tableChecked) return;
-  await pool.query(`CREATE TABLE IF NOT EXISTS v2_dashboards (
+  await pool.query(`CREATE TABLE IF NOT EXISTS v2_boards (
     id INT AUTO_INCREMENT PRIMARY KEY, company_id INT NOT NULL, name VARCHAR(120) NOT NULL, items_json TEXT NOT NULL,
     sort_order INT NOT NULL DEFAULT 0, created_by INT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, INDEX (company_id)
@@ -88,10 +88,10 @@ router.get('/dashboards', wrap(async (req, res) => {
   const cid = companyOf(req, res); if (!cid) return;
   const [[co]] = await pool.query(`SELECT id FROM companies WHERE id = ?`, [cid]);
   if (!co) return res.status(404).json({ error: 'ไม่พบบริษัทนี้ เลือกบริษัทใหม่จากรายการมุมขวาบน' });
-  let [rows] = await pool.query(`SELECT * FROM v2_dashboards WHERE company_id = ? ORDER BY sort_order, id`, [cid]);
+  let [rows] = await pool.query(`SELECT * FROM v2_boards WHERE company_id = ? ORDER BY sort_order, id`, [cid]);
   if (!rows.length) {
-    await pool.query(`INSERT INTO v2_dashboards (company_id, name, items_json, created_by) VALUES (?, ?, ?, NULL)`, [cid, 'ภาพรวมการซื้อ', JSON.stringify(STARTER)]);
-    [rows] = await pool.query(`SELECT * FROM v2_dashboards WHERE company_id = ? ORDER BY sort_order, id`, [cid]);
+    await pool.query(`INSERT INTO v2_boards (company_id, name, items_json, created_by) VALUES (?, ?, ?, NULL)`, [cid, 'ภาพรวมการซื้อ', JSON.stringify(STARTER)]);
+    [rows] = await pool.query(`SELECT * FROM v2_boards WHERE company_id = ? ORDER BY sort_order, id`, [cid]);
   }
   res.json({ dashboards: rows.map(shape), can_edit: canEdit(req.user) });
 }));
@@ -100,31 +100,31 @@ router.post('/dashboards', wrap(async (req, res) => {
   const cid = companyOf(req, res); if (!cid) return;
   if (!canEdit(req.user)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลของบริษัทที่สร้างแดชบอร์ดได้' });
   const name = String((req.body && req.body.name) || '').trim().slice(0, 120) || 'แดชบอร์ดใหม่';
-  const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM v2_dashboards WHERE company_id = ?`, [cid]);
+  const [[{ n }]] = await pool.query(`SELECT COUNT(*) AS n FROM v2_boards WHERE company_id = ?`, [cid]);
   if (n >= 20) return res.status(409).json({ error: 'มีแดชบอร์ดครบ 20 หน้าแล้ว' });
-  const [r] = await pool.query(`INSERT INTO v2_dashboards (company_id, name, items_json, sort_order, created_by) VALUES (?, ?, ?, ?, ?)`,
+  const [r] = await pool.query(`INSERT INTO v2_boards (company_id, name, items_json, sort_order, created_by) VALUES (?, ?, ?, ?, ?)`,
     [cid, name, JSON.stringify(validItems(req.body && req.body.items)), n, req.user.id]);
-  const [[d]] = await pool.query(`SELECT * FROM v2_dashboards WHERE id = ?`, [r.insertId]);
+  const [[d]] = await pool.query(`SELECT * FROM v2_boards WHERE id = ?`, [r.insertId]);
   res.status(201).json(shape(d));
 }));
 
 router.put('/dashboards/:did', wrap(async (req, res) => {
   const cid = companyOf(req, res); if (!cid) return;
   if (!canEdit(req.user)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลของบริษัทที่แก้แดชบอร์ดได้' });
-  const [[d]] = await pool.query(`SELECT * FROM v2_dashboards WHERE id = ? AND company_id = ?`, [req.params.did, cid]);
+  const [[d]] = await pool.query(`SELECT * FROM v2_boards WHERE id = ? AND company_id = ?`, [req.params.did, cid]);
   if (!d) return res.status(404).json({ error: 'ไม่พบแดชบอร์ดนี้' });
   const b = req.body || {};
   const name = b.name !== undefined ? String(b.name).trim().slice(0, 120) || d.name : d.name;
   const items = b.items !== undefined ? JSON.stringify(validItems(b.items)) : d.items_json;
-  await pool.query(`UPDATE v2_dashboards SET name = ?, items_json = ? WHERE id = ?`, [name, items, d.id]);
-  const [[out]] = await pool.query(`SELECT * FROM v2_dashboards WHERE id = ?`, [d.id]);
+  await pool.query(`UPDATE v2_boards SET name = ?, items_json = ? WHERE id = ?`, [name, items, d.id]);
+  const [[out]] = await pool.query(`SELECT * FROM v2_boards WHERE id = ?`, [d.id]);
   res.json(shape(out));
 }));
 
 router.delete('/dashboards/:did', wrap(async (req, res) => {
   const cid = companyOf(req, res); if (!cid) return;
   if (!canEdit(req.user)) return res.status(403).json({ error: 'เฉพาะผู้ดูแลของบริษัทที่ลบแดชบอร์ดได้' });
-  const [r] = await pool.query(`DELETE FROM v2_dashboards WHERE id = ? AND company_id = ?`, [req.params.did, cid]);
+  const [r] = await pool.query(`DELETE FROM v2_boards WHERE id = ? AND company_id = ?`, [req.params.did, cid]);
   if (!r.affectedRows) return res.status(404).json({ error: 'ไม่พบแดชบอร์ดนี้' });
   res.json({ ok: true });
 }));
