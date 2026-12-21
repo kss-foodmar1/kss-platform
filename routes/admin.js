@@ -14,7 +14,7 @@ const express = require('express');
 const pool = require('../db/pool');
 const { requireAuth, requireSuperadmin } = require('../middleware/auth');
 const { wrap } = require('../lib/access');
-const { FMH_REPORTS, syncCompany, syncOne, getSyncStatus, getCached, pullsForWidget } = require('../lib/fmhCache');
+const { FMH_REPORTS, syncCompany, syncOne, peekReport, getSyncStatus, getCached, pullsForWidget } = require('../lib/fmhCache');
 const { CHART_TYPES, listWidgets } = require('../lib/widgetCatalog');
 const probe = require('../lib/fmhProbe');
 const { codeFor, assignMissingCodes } = require('../lib/companyCode');
@@ -269,6 +269,25 @@ router.post(
       res.json({ ok: true, mode: r.mode, rows_fetched: r.rowsFetched, rows_in_cache: r.data.length });
     } catch (e) {
       res.status(409).json({ ok: false, error: e.message });
+    }
+  })
+);
+
+// Read-only: fetch ONE page (<= 1,000 rows) of a report for the last N days and describe it,
+// to see whether FMH honours the date filter. Nothing is saved.
+router.post(
+  '/companies/:id/peek',
+  wrap(async (req, res) => {
+    if (!(await companyExists(req.params.id))) return res.status(404).json({ error: 'Company not found' });
+    const body = req.body || {};
+    const source = String(body.source || '');
+    const days = Number(body.days);
+    if (!FMH_REPORTS[source] || FMH_REPORTS[source].local) return res.status(400).json({ error: 'Unknown source' });
+    if (!Number.isInteger(days) || days < 1 || days > 30) return res.status(400).json({ error: 'days must be 1-30' });
+    try {
+      res.json({ ok: true, ...(await withTrigger('admin_peek', () => peekReport(Number(req.params.id), source, days), Number(req.params.id))) });
+    } catch (e) {
+      res.status(502).json({ ok: false, error: e.message });
     }
   })
 );
