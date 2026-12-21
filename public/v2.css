@@ -511,3 +511,7 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .cards-list .cd-row p { margin: 4px 0 0; }
 .cards-list .cd-row:has(input:checked) { border-color: #f59e0b; background: #fff8e8; box-shadow: 0 0 0 1px #f59e0b inset; }
 .cards-list .switch { align-self: flex-start; }
+
+/* Settings lives at the bottom of the left rail */
+.rail .rail-settings { margin-top: auto; }
+@media (max-width: 760px) { .rail .rail-settings { margin-top: 0; } }
