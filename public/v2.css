@@ -480,3 +480,15 @@ label.check { display: flex; gap: 6px; align-items: center; }
   .sup-2 { grid-template-columns: 1fr; }
 }
 .sup-2 input, .sup-2 select { width: 100%; min-width: 0; box-sizing: border-box; }
+
+/* FMH quota bar */
+.qcard { margin-top: 16px; max-width: 560px; }
+.qbar { display: grid; gap: 6px; max-width: 560px; }
+.qbar-top, .qbar-sub { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.qbar-track { height: 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden; }
+.qbar-fill { height: 100%; border-radius: 999px; background: #2e8b57; min-width: 2px; transition: width .4s ease; }
+.qbar.warn .qbar-fill { background: #d98e04; }
+.qbar.bad .qbar-fill { background: #c0392b; }
+.qbar-note { margin: 0; }
+.qbar.bad .qbar-note { color: #c0392b; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .qbar-fill { transition: none; } }

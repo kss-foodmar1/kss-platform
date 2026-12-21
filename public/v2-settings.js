@@ -908,9 +908,10 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
         <div><dt>ดึงข้อมูลจาก FMH ล่าสุด</dt><dd>${esc(fmtDateTime(c.last_sync))}</dd></div>
         <div><dt>ยอดขาย POS มีถึงวันที่</dt><dd>${c.pos_through ? esc(thDate(c.pos_through)) + ` <span class="muted">(${c.pos_files} ไฟล์)</span>` : 'ยังไม่มีไฟล์ยอดขาย'}</dd></div>
         <div><dt>ดึงข้อมูลอัตโนมัติ</dt><dd>${esc({ all: 'ทุกคืน ตี 1', light: 'ทุกคืน (รายงานใหญ่สัปดาห์ละครั้ง)', off: 'ปิดอยู่' }[c.auto_sync_mode] || '–')}</dd></div>
-        <div><dt>โควตา FMH เดือนนี้</dt><dd>${q ? `ใช้ ${Number(q.used).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} จาก ${Number(q.limit).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))} แถว (เหลือ ${Number(q.remaining).toLocaleString((window.I18N ? I18N.locale() : 'th-TH'))})` : '–'}</dd></div>
+        
         <div><dt>LINE OA</dt><dd>${c.line_ready ? 'เชื่อมแล้ว' : 'ยังไม่เชื่อม'}</dd></div>
-      </dl>`;
+      </dl>
+      <div class="card qcard">${quotaBar(q)}</div>`;
   }
 
   // Render one settings section into a container (the KSS admin pages use these for any company).
@@ -927,5 +928,19 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       } else await renderCompany(body);
     } catch (e) { c.errorBox(body, e, () => renderSection(body, c, id, sub)); }
   }
-  window.V2Settings = { render, renderSection };
+  // FMH monthly row quota as a usage bar (like Claude's usage limits): fills as rows are used,
+  // amber from 70%, red from 90%. Also read by the KSS admin page.
+  function quotaBar(q) {
+    if (!q || !Number(q.limit)) return '<p class="muted">ยังไม่มีข้อมูลโควตา</p>';
+    const L = (window.I18N ? I18N.locale() : 'th-TH'), n = (v) => Number(v).toLocaleString(L);
+    const used = Math.max(0, Number(q.used) || 0), limit = Number(q.limit);
+    const pct = Math.min(100, (used / limit) * 100), shown = used > 0 && pct < 1 ? '<1' : String(Math.round(pct));
+    const lvl = pct >= 90 ? 'bad' : pct >= 70 ? 'warn' : 'ok';
+    const left = Math.max(0, limit - used);
+    return `<div class="qbar ${lvl}"><div class="qbar-top"><strong>โควตา FMH เดือนนี้</strong><span>ใช้ไป ${shown}%</span></div>
+      <div class="qbar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(pct)}" aria-label="โควตา FMH เดือนนี้ ใช้ไป ${shown}%"><div class="qbar-fill" style="width:${pct}%"></div></div>
+      <div class="qbar-sub muted small"><span>ใช้ ${n(used)} แถว</span><span>เหลือ ${n(left)} จาก ${n(limit)} แถว</span></div>
+      ${lvl !== 'ok' ? `<p class="qbar-note small">${lvl === 'bad' ? 'โควตาใกล้หมด ติดต่อทีม KSS ก่อนดึงรายงานเพิ่ม' : 'ใช้ไปเกิน 70% แล้ว ควรเลี่ยงการดึงรายงานใหญ่ซ้ำ'}</p>` : ''}</div>`;
+  }
+  window.V2Settings = { render, renderSection, quotaBar };
 })();

@@ -175,7 +175,7 @@
         </form>
         <p class="err" id="ck-err" role="alert"></p><p class="ok" id="ck-ok" role="status"></p>
         ${key.configured ? `<fieldset class="adm-sync"><legend>ดึงข้อมูลจาก FMH อัตโนมัติ</legend>
-          ${plan && plan.quota ? `<p class="muted small">โควตา FMH เดือนนี้ ${NF(plan.quota.limit)} แถว (ใช้ไป ${NF(plan.quota.used)})</p>` : ''}
+          ${plan && plan.quota ? (window.V2Settings && V2Settings.quotaBar ? V2Settings.quotaBar(plan.quota) : `<p class="muted small">โควตา FMH เดือนนี้ ${NF(plan.quota.limit)} แถว (ใช้ไป ${NF(plan.quota.used)})</p>`) : ''}
           ${Object.entries(SYNC_MODE).map(([v, [l, h]]) => `<label class="radio"><input type="radio" name="as" value="${v}" ${key.auto_sync_mode === v ? 'checked' : ''}><span><strong>${esc(l)}</strong><span class="muted small">${esc(h)}</span></span></label>`).join('')}
         </fieldset>` : ''}
       </section>
