@@ -492,3 +492,20 @@ label.check { display: flex; gap: 6px; align-items: center; }
 .qbar-note { margin: 0; }
 .qbar.bad .qbar-note { color: #c0392b; font-weight: 600; }
 @media (prefers-reduced-motion: reduce) { .qbar-fill { transition: none; } }
+
+/* Toggle switch (all role=switch checkboxes): yellow track when on */
+.switch { --sw-on: #f5b800; --sw-off: #c9c6bd; gap: 10px; }
+.switch input[role="switch"] { appearance: none; -webkit-appearance: none; position: relative; flex: none; width: 46px; height: 26px; margin: 0; border-radius: 999px; background: var(--sw-off); cursor: pointer; transition: background .2s ease; accent-color: initial; }
+.switch input[role="switch"]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); transition: transform .2s ease; }
+.switch input[role="switch"]:checked { background: var(--sw-on); }
+.switch input[role="switch"]:checked::after { transform: translateX(20px); }
+.switch input[role="switch"]:focus-visible { outline: 3px solid color-mix(in srgb, var(--sw-on) 45%, transparent); outline-offset: 2px; }
+.switch input[role="switch"]:disabled { opacity: .5; cursor: not-allowed; }
+.switch span { min-width: 3.2em; font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .switch input[role="switch"], .switch input[role="switch"]::after { transition: none; } }
+/* Card picker as a grid of boxes */
+.cards-list { list-style: none; padding: 0; margin: 16px 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; }
+.cards-list .cd-row { display: flex; flex-direction: column; justify-content: space-between; gap: 12px; padding: 16px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin: 0; }
+.cards-list .cd-row p { margin: 4px 0 0; }
+.cards-list .cd-row:has(input:checked) { border-color: #f5b800; box-shadow: 0 0 0 1px #f5b800 inset; }
+.cards-list .switch { align-self: flex-start; }
