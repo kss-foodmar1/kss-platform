@@ -250,6 +250,29 @@ router.post(
   })
 );
 
+// Pull only the last N complete days of ONE report and merge them into its cache.
+// For a company whose full pull would not fit its remaining FMH quota. maxRows caps the
+// spend (whole pages of 1,000): a pull that would exceed it is dropped and nothing is saved.
+router.post(
+  '/companies/:id/sync-recent',
+  wrap(async (req, res) => {
+    if (!(await companyExists(req.params.id))) return res.status(404).json({ error: 'Company not found' });
+    const body = req.body || {};
+    const source = String(body.source || '');
+    const days = Number(body.days);
+    const maxRows = Number(body.max_rows);
+    if (!FMH_REPORTS[source] || !FMH_REPORTS[source].incremental) return res.status(400).json({ error: 'Unknown or non-incremental source' });
+    if (!Number.isInteger(days) || days < 1 || days > 7) return res.status(400).json({ error: 'days must be 1-7' });
+    if (!Number.isInteger(maxRows) || maxRows < 1000 || maxRows > 10000) return res.status(400).json({ error: 'max_rows must be 1000-10000' });
+    try {
+      const r = await withTrigger('admin_patch', () => syncOne(Number(req.params.id), source, null, { patchDays: days, maxPages: Math.floor(maxRows / 1000) }), Number(req.params.id));
+      res.json({ ok: true, mode: r.mode, rows_fetched: r.rowsFetched, rows_in_cache: r.data.length });
+    } catch (e) {
+      res.status(409).json({ ok: false, error: e.message });
+    }
+  })
+);
+
 // Where this company's FMH row quota went over the last 30 days.
 router.get(
   '/companies/:id/fmh-usage',
