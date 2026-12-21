@@ -703,11 +703,11 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
     let out;
     try { out = await api(`/api/line/companies/${ctx.companyId}/codes`, { method: 'POST', body: J({ bot_id: bot && bot.id }) }); } catch (e) { ctx.errorBox(body, e, () => renderLine(body)); return; }
     const code = (out.codes || []).slice(-1)[0] || {};
-    const text = `ผูก ${code.code || ''}`;
+    const text = code.code || '';
     ctx.openModal('เพิ่มกลุ่ม LINE', `
       <ol class="steps">
         <li><strong>เพิ่ม LINE OA ของบริษัทเข้ากลุ่ม</strong><p class="muted">กลุ่มปกติ ไม่ใช่ OpenChat หรือแชทส่วนตัว${bot && bot.basic_id ? ` · ค้นหา ${esc(bot.basic_id)}` : ''}</p>${bot && bot.add_friend_url ? `<p><a href="${esc(bot.add_friend_url)}" target="_blank" rel="noopener">เพิ่มเพื่อน LINE OA</a></p>` : ''}</li>
-        <li><strong>ส่งข้อความนี้ในกลุ่ม</strong>
+        <li><strong>พิมพ์รหัสนี้ส่งในกลุ่ม</strong>
           <div class="codebox"><code id="ac-code">${esc(text)}</code><button type="button" class="btn small" id="ac-copy">คัดลอก</button></div>
           <p class="muted">รหัสใช้ได้ ${v.code_days || 3} วัน${code.expires ? ` (ถึง ${esc(fmtDateTime(code.expires))})` : ''}</p></li>
         <li><strong>เช็กการเชื่อมต่อ</strong><p><button type="button" class="btn primary" id="ac-check">เช็กเลย</button> <span id="ac-msg" role="status"></span></p></li>

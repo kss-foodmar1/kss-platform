@@ -67,7 +67,7 @@ const text = (s) => JSON.stringify(s.body.messages);
   check('each company gets its own code (8 characters, no look-alikes)', /^[A-HJ-NP-Z2-9]{8}$/.test(codeA1.code) && codeA1.code !== codeB1.code);
   check('an unbound group typing nothing useful gets no reply', (await post(SECRET, [say('G-stranger', 'สวัสดี')])) === 200 && replies().length === 0);
   await post(SECRET, [{ type: 'join', source: { type: 'group', groupId: 'G-stranger' }, replyToken: 'j1' }]);
-  check('joining an unbound group: only a how-to-bind greeting', replies().length === 1 && /ผูก/.test(lastReply()) && (await groups.groupsOf(A)).length === 0);
+  check('joining an unbound group: only a how-to-bind greeting', replies().length === 1 && /รหัส/.test(lastReply()) && (await groups.groupsOf(A)).length === 0);
   await post(SECRET, [say('G1', 'ผูก WRONG123')]);
   check('a wrong code is refused and binds nothing', /ไม่ถูกต้อง/.test(lastReply()) && (await groups.groupsOf(A)).length === 0);
   await post(SECRET, [say('G1', `ผูก ${codeA1.code.toLowerCase()}`)]);
@@ -76,6 +76,16 @@ const text = (s) => JSON.stringify(s.body.messages);
   check('the group gets its name from LINE and its size', ga[0].label === 'ผู้บริหาร' && ga[0].members === 8);
   await post(SECRET, [say('G2', `ผูก ${codeA1.code}`)]);
   check('the code works once: a second group using it is refused', (await groups.groupsOf(A)).length === 1 && /ไม่ถูกต้อง|หมดอายุ/.test(lastReply()));
+  // The code alone (no "ผูก") binds too, but only when it is a real open code; other words are ignored silently.
+  const codeA2 = await groups.createCode(A, central.id, 'ครัวกลาง');
+  const nReplies = replies().length;
+  for (let k = 0; k < 6; k++) await post(SECRET, [say('G-bare', 'ABCDEFGH', `rt-bare${k}`)]);
+  check('a chat word that looks like a code gets no reply and no wrong-guess count', replies().length === nReplies);
+  const nBound = (await groups.groupsOf(A)).length;
+  await post(SECRET, [say('G-bare', codeA2.code, 'rt-bare-ok')]);
+  const gb = (await groups.groupsOf(A)).find((g) => g.group_id === 'G-bare');
+  check('the bare code binds the group (not locked by the earlier chat words)', !!gb && (await groups.groupsOf(A)).length === nBound + 1 && /LINE groups test A/.test(lastReply()), lastReply());
+  if (gb) await groups.removeGroup(A, gb.id); // keep later checks on the original group count
   const csA = await groups.codeStatus(A, codeA1.code);
   check('"check connection": a used code says which group it tied', csA.status === "bound" && csA.group.id === ga[0].id && csA.group.label === "ผู้บริหาร", JSON.stringify(csA));
   check('a used code no longer shows as open, nor counts toward the open-code limit', !(await groups.codesOf(A)).some((c) => c.code === codeA1.code));
