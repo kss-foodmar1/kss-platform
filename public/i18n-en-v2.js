@@ -158,7 +158,7 @@
     'ยอดซื้อนับตามวันที่สั่ง ไม่ใช่วันที่รับของ จึงเป็นตัวชี้วัดคร่าวๆ ไม่ใช่ food cost': 'Purchases count by order date, not receiving date, so this is a rough indicator, not food cost',
     'ยังไม่มียอดขายหน้าร้าน: อัปโหลดไฟล์ POS เพื่อให้แท่งแรกและ % มีค่า': 'No store sales yet: upload a POS file to fill the first bar and the %',
     'ยังไม่มียอดขายหน้าร้านจาก POS แท่งแรกและเปอร์เซ็นต์จะว่าง อัปโหลดไฟล์ POS ได้ที่หน้าเดิม': 'No POS store sales yet, so the first bar and the percentages are empty. Upload POS files in Settings → POS sales',
-    'แท่งสีส้มคือครัวกลาง/คลัง: ของที่ครัวกลางซื้อแล้วส่งต่อให้สาขาจะอยู่ทั้งในแท่งครัวกลางและแท่งสาขา อย่าบวกทุกแท่งรวมกัน': 'Orange bars are the central kitchen/warehouse: goods it buys and passes on to outlets appear in both its bar and the outlet bars, so do not add all bars together',
+    'แท่งสีน้ำเงินคือครัวกลาง/คลัง: ของที่ครัวกลางซื้อแล้วส่งต่อให้สาขาจะอยู่ทั้งในแท่งครัวกลางและแท่งสาขา อย่าบวกทุกแท่งรวมกัน': 'Orange bars are the central kitchen/warehouse: goods it buys and passes on to outlets appear in both its bar and the outlet bars, so do not add all bars together',
     'ครัวกลาง/คลัง': 'Central kitchen/warehouse',
     'ระบบแยกครัวกลางกับสาขาอย่างไร': 'How the system tells the central kitchen from outlets',
     'Outlet ที่เป็นครัวกลาง / คลัง': 'Outlets that are the central kitchen / warehouse',

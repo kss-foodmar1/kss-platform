@@ -186,7 +186,7 @@
     };
     let cfg;
     if (ch.type === 'doughnut') {
-      const many = ['#2f6fb0', '#d9822b', '#3a9a6b', '#8a5cc2', '#c2415b', '#7a8b99', '#b5a23c'];
+      const many = ['#f5a623', '#4f86cc', '#3fb8af', '#8b6fc9', '#e0607e', '#7a8b99', '#b5a23c'];
       cfg = { type: 'doughnut', data: { labels: ch.labels, datasets: [{ data: ch.values, backgroundColor: many, borderWidth: 0 }] },
         options: { plugins: { legend: { position: box.clientWidth < 520 ? 'bottom' : 'right', labels: { color: ink(), font: { family: 'IBM Plex Sans Thai' } } }, tooltip: { callbacks: { label: tip } } }, cutout: '58%' } };
     } else if (ch.type === 'line') {
