@@ -269,6 +269,7 @@
     'ยอดขาย POS มีถึงวันที่': 'POS sales up to',
     'ผู้ดูแล KSS': 'KSS admin',
     'แจ้งทีมงาน': 'Contact KSS',
+    'ส่งตัวอย่างเข้ากลุ่ม': 'Send a sample to the group',
     'ยังไม่มีข้อมูลโควตา': 'No quota data yet',
     'โควตาใกล้หมด ติดต่อทีม KSS ก่อนดึงรายงานเพิ่ม': 'Quota almost used up. Contact KSS before pulling more reports',
     'ใช้ไปเกิน 70% แล้ว ควรเลี่ยงการดึงรายงานใหญ่ซ้ำ': 'Over 70% used. Avoid pulling large reports again',

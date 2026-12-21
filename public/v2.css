@@ -515,3 +515,6 @@ label.check { display: flex; gap: 6px; align-items: center; }
 /* Settings lives at the bottom of the left rail */
 .rail .rail-settings { margin-top: auto; }
 @media (max-width: 760px) { .rail .rail-settings { margin-top: 0; } }
+
+.cd-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+@media (max-width: 760px) { .cd-acts { width: 100%; } .cd-acts .btn { flex: 1; min-height: 44px; } }

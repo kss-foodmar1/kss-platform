@@ -94,6 +94,7 @@ router.put('/companies/:id/groups/:gid', companyAccess, send(async (req, res) =>
 router.delete('/companies/:id/groups/:gid', companyAccess, send(async (req, res) => { await line.groups.removeGroup(req.companyId, intParam(req.params.gid)); res.json(await viewOf(req)); }));
 router.post('/companies/:id/groups/:gid/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: true, base: baseUrl(req), groupId: intParam(req.params.gid) }))));
 router.post('/companies/:id/groups/:gid/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId, intParam(req.params.gid)); res.json({ ok: true }); }));
+router.post('/companies/:id/groups/:gid/preview', companyAccess, send(async (req, res) => res.json(await line.sendPreview(req.companyId, intParam(req.params.gid), (req.body && req.body.keys) || []))));
 router.post('/companies/:id/test', companyAccess, send(async (req, res) => { await line.sendTest(req.companyId); res.json({ ok: true }); }));
 router.post('/companies/:id/send', companyAccess, send(async (req, res) => res.json(await line.sendAlert(req.companyId, { force: !!(req.body && req.body.force), base: baseUrl(req) }))));
 

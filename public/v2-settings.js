@@ -796,17 +796,33 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
     const start = new Set(on);
     const fresh = Array.isArray(g.watchers) && !g.watchers.length && !g.numbers;
     ctx.setGuard(() => all.some((w) => on.has(w.key) !== start.has(w.key)));
+    let note = '';
     const draw = () => {
       const changed = all.filter((w) => on.has(w.key) !== start.has(w.key)).length;
       body.innerHTML = `
         <p><button type="button" class="linkbtn" id="cd-back">← กลุ่ม LINE</button></p>
         <div class="sec-head"><div><h2>การ์ดที่ส่งเข้า "${esc(g.label || 'กลุ่ม')}"</h2><p class="muted">เปิดเฉพาะการ์ดที่คนในกลุ่มนี้ต้องลงมือทำ</p>${fresh ? '<p class="banner info">กลุ่มนี้ยังไม่ได้เลือกการ์ด ระบบจะยังไม่ส่งการ์ดใดเข้ากลุ่มจนกว่าจะเปิดอย่างน้อยหนึ่งใบแล้วกดบันทึก</p>' : ''}</div>
-          <button type="button" class="btn primary" id="cd-save" ${changed ? '' : 'disabled'}>บันทึก${changed ? ` (${changed})` : ''}</button></div>
+          <div class="cd-acts"><button type="button" class="btn" id="cd-preview" ${on.size ? '' : 'disabled'} title="${on.size ? 'ส่งการ์ดตัวอย่างที่เลือกอยู่เข้ากลุ่มนี้ เพื่อดูหน้าตาจริงใน LINE' : 'เปิดอย่างน้อยหนึ่งการ์ดก่อน'}">ส่งตัวอย่างเข้ากลุ่ม</button>
+          <button type="button" class="btn primary" id="cd-save" ${changed ? '' : 'disabled'}>บันทึก${changed ? ` (${changed})` : ''}</button></div></div>
+        ${note ? `<p class="banner info" role="status" id="cd-note">${esc(note)}</p>` : ''}
         <ul class="cards-list">${all.map((w) => `
           <li class="cd-row"><div><strong>${esc(w.name)}</strong><p class="muted">${esc((w.about && w.about.sees) || '')}</p>${w.about && w.about.who ? `<p class="muted">เหมาะกับ: ${esc(w.about.who)}</p>` : ''}</div>
             <label class="switch"><input type="checkbox" role="switch" data-k="${esc(w.key)}" ${on.has(w.key) ? 'checked' : ''} aria-label="ส่ง ${esc(w.name)}"><span>${on.has(w.key) ? 'ส่ง' : 'ไม่ส่ง'}</span></label></li>`).join('')}</ul>`;
       $('#cd-back', body).addEventListener('click', () => ctx.go('/v2/settings/line'));
       body.querySelectorAll('[data-k]').forEach((x) => x.addEventListener('change', () => { if (x.checked) on.add(x.dataset.k); else on.delete(x.dataset.k); draw(); body.querySelector(`[data-k="${CSS.escape(x.dataset.k)}"]`).focus(); }));
+      $('#cd-preview', body).addEventListener('click', () => {
+        const keys = all.map((w) => w.key).filter((k) => on.has(k));
+        if (!keys.length) return;
+        ctx.confirmBox(`ส่งตัวอย่าง ${keys.length} การ์ดที่เลือกอยู่เข้ากลุ่ม "${g.label || 'กลุ่ม'}" ตอนนี้? การ์ดจะระบุว่าเป็นข้อมูลสมมติ และนับเป็นข้อความ LINE 1 ครั้งต่อสมาชิกในกลุ่ม`, async () => {
+          const b = $('#cd-preview', body); if (b) { b.disabled = true; b.textContent = 'กำลังส่ง…'; }
+          try {
+            await api(`/api/line/companies/${ctx.companyId}/groups/${g.id}/preview`, { method: 'POST', body: J({ keys }) });
+            note = `ส่งตัวอย่าง ${keys.length} การ์ดเข้า "${g.label || 'กลุ่ม'}" แล้ว เปิดดูใน LINE ได้เลย`;
+          } catch (e) { note = `ส่งตัวอย่างไม่สำเร็จ: ${e.message}`; }
+          draw();
+          const n = body.querySelector('#cd-note'); if (n) { n.tabIndex = -1; n.focus({ preventScroll: false }); }
+        });
+      });
       $('#cd-save', body).addEventListener('click', async () => {
         try {
           let keys = all.map((w) => w.key).filter((k) => on.has(k));

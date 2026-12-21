@@ -98,6 +98,28 @@ const text = (s) => JSON.stringify(s.body.messages);
   const race = await Promise.all([groups.tryBind(central, 'G-race1', codeX.code), groups.tryBind(central, 'G-race2', codeX.code)]);
   check('two groups racing for one code: exactly one wins', race.filter((r) => r.status === 'bound').length === 1 && race.filter((r) => r.status === 'invalid').length === 1, JSON.stringify(race));
   await groups.removeGroup(A, (await groups.groupsOf(A)).find((g) => g.group_id.startsWith('G-race')).id);
+
+  // sample cards: made-up rows only, marked as a sample, charged like a push, throttled, validated
+  {
+    const g0 = (await groups.groupsOf(A))[0];
+    const before = pushes(g0.group_id).length;
+    const out = await line.sendPreview(A, g0.id, ['price', 'grn', '__numbers']);
+    const ps = pushes(g0.group_id).slice(before);
+    const body = JSON.stringify(ps.map((x) => x.body.messages));
+    check('preview: one push to the group, ok', out.ok && out.cards === 3 && ps.length === 1, JSON.stringify(out));
+    check('preview: says it is a sample (made-up data)', /ตัวอย่าง/.test(body) && /ข้อมูลสมมติ/.test(body));
+    check('preview: carries the price sample row', /อกไก่/.test(body));
+    check('preview: GRN sample board has no detail button', /Awaiting GRN/.test(body) && !/kss:grn_detail/.test(body));
+    let e1 = null; try { await line.sendPreview(A, g0.id, ['price']); } catch (e) { e1 = e; }
+    check('preview: pressing twice quickly is refused (429)', e1 && e1.status === 429, e1 && e1.message);
+    let e2 = null; try { await line.sendPreview(A, g0.id, []); } catch (e) { e2 = e; }
+    check('preview: no card chosen is refused', !!e2);
+    let e3 = null; try { await line.sendPreview(A, g0.id, ['nope']); } catch (e) { e3 = e; }
+    check('preview: unknown card is refused', !!e3);
+    let e4 = null; try { await line.sendPreview(B, g0.id, ['price']); } catch (e) { e4 = e; }
+    check("preview: another company's group is not found", !!e4);
+  }
+
   await pool.query(`UPDATE line_bind_codes SET expires = DATE_SUB(NOW(), INTERVAL 1 MINUTE) WHERE code = ?`, [codeY.code]);
   check('an expired code does not bind', (await groups.tryBind(central, 'G-late', codeY.code)).status === 'invalid');
   check('"check connection" on an expired code says expired', (await groups.codeStatus(B, codeY.code)).status === 'expired');
