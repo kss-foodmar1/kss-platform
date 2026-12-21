@@ -584,13 +584,13 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
   // ---------- page ----------
   const SECTIONS = [
     { id: 'line', label: 'LINE', admin: true },
-    { id: 'pos', label: 'ยอดขาย POS', admin: true },
     { id: 'users', label: 'ผู้ใช้', admin: true },
     { id: 'company', label: 'ข้อมูลบริษัท', admin: false },
   ];
   async function render(main, c, section, sub) {
     ctx = c;
     ctx.setGuard(null);
+    if (section === 'pos') return c.go('/v2/pos'); // POS has its own page now (Sukit 2026-12-21)
     const allowed = SECTIONS.filter((s) => !s.admin || c.isAdmin);
     const cur = allowed.find((s) => s.id === section) || allowed[0];
     main.innerHTML = `
@@ -842,11 +842,25 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
   }
 
   // ---------- POS ----------
-  async function renderPos(body) {
-    body.innerHTML = `<div class="sec-head"><div><h2>ยอดขายหน้าร้าน (POS)</h2><p class="muted">อัปโหลดไฟล์ยอดขาย แล้วจับคู่สาขาและเมนูกับ FMH ครั้งเดียว ระบบจำไว้ใช้กับไฟล์ต่อไป</p></div></div>
+  async function renderPos(body, ownPage = false) {
+    body.innerHTML = `${ownPage ? '' : '<div class="sec-head"><div><h2>ยอดขายหน้าร้าน (POS)</h2><p class="muted">อัปโหลดไฟล์ยอดขาย แล้วจับคู่สาขาและเมนูกับ FMH ครั้งเดียว ระบบจำไว้ใช้กับไฟล์ต่อไป</p></div></div>'}
       <div id="pos-panel"></div><div id="ckb-panel" style="margin-top:24px"></div>`;
     await renderPosPanel($('#pos-panel', body), ctx.companyId);
     await renderCkBranchPanel($('#ckb-panel', body), ctx.companyId);
+  }
+
+  // Own page in the left rail (public/v2.js pagePos): room to grow the POS data tools later.
+  async function renderPosPage(main, c) {
+    ctx = c;
+    ctx.setGuard(null);
+    main.innerHTML = `
+      <div class="pagehead"><div><h1>ยอดขายหน้าร้าน (POS)</h1><p class="muted">${esc(c.companyName || '')} · อัปโหลดไฟล์ยอดขาย แล้วจับคู่สาขาและเมนูกับ FMH ครั้งเดียว ระบบจำไว้ใช้กับไฟล์ต่อไป</p></div></div>
+      <section class="sbody pos-page" id="sbody"><p class="muted">กำลังโหลด…</p></section>`;
+    const body = $('#sbody', main);
+    try {
+      if (!c.isAdmin) { body.innerHTML = '<div class="empty"><p>หน้านี้สำหรับผู้ดูแลบริษัท</p></div>'; return; }
+      await renderPos(body, true);
+    } catch (e) { c.errorBox(body, e, () => renderPosPage(main, c)); }
   }
 
   // ---------- users ----------
@@ -958,5 +972,5 @@ async function renderFmhFilesPanel(container, companyId, flash = '') {
       <div class="qbar-sub muted small"><span>ใช้ ${n(used)} แถว</span><span>เหลือ ${n(left)} จาก ${n(limit)} แถว</span></div>
       ${lvl !== 'ok' ? `<p class="qbar-note small">${lvl === 'bad' ? 'โควตาใกล้หมด ติดต่อทีม KSS ก่อนดึงรายงานเพิ่ม' : 'ใช้ไปเกิน 70% แล้ว ควรเลี่ยงการดึงรายงานใหญ่ซ้ำ'}</p>` : ''}</div>`;
   }
-  window.V2Settings = { render, renderSection, quotaBar };
+  window.V2Settings = { render, renderSection, renderPosPage, quotaBar };
 })();

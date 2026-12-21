@@ -379,7 +379,7 @@
 
   function valueFlowView(body, rep) {
     const ch = rep.charts[0];
-    if (!rep.has_pos) body.insertAdjacentHTML('beforeend', '<p class="banner info">ยังไม่มียอดขายหน้าร้านจาก POS แท่งแรกและเปอร์เซ็นต์จะว่าง อัปโหลดไฟล์ POS ได้ที่หน้าเดิม</p>');
+    if (!rep.has_pos) body.insertAdjacentHTML('beforeend', '<p class="banner info">ยังไม่มียอดขายหน้าร้านจาก POS แท่งแรกและเปอร์เซ็นต์จะว่าง อัปโหลดไฟล์ POS ได้ที่เมนู ยอดขาย POS</p>');
     const grid = document.createElement('div');
     grid.className = 'grid';
     grid.appendChild(chartCard('value-flow', ch, { vat: 'ก่อน VAT' }));
@@ -696,7 +696,7 @@
   // Page paths shown to customers by name, not by URL.
   const pageName = (p) => {
     if (!p) return '';
-    const m = [[/^\/v2\/reports\/?$/, 'หน้ารายงาน'], [/^\/v2\/reports\//, 'รายงาน'], [/^\/v2\/dashboards/, 'แดชบอร์ด'], [/^\/v2\/settings/, 'ตั้งค่า']].find(([re]) => re.test(p));
+    const m = [[/^\/v2\/reports\/?$/, 'หน้ารายงาน'], [/^\/v2\/reports\//, 'รายงาน'], [/^\/v2\/dashboards/, 'แดชบอร์ด'], [/^\/v2\/settings/, 'ตั้งค่า'], [/^\/v2\/pos/, 'ยอดขาย POS']].find(([re]) => re.test(p));
     if (!m) return p;
     const id = p.replace(/^\/v2\/reports\/?/, '');
     return m[1] === 'รายงาน' && id ? `รายงาน ${decodeURIComponent(id)}` : m[1];
@@ -842,6 +842,18 @@
       },
     }, path);
   }
+  // ---------- POS sales (own page; code lives in public/v2-settings.js) ----------
+  async function pagePos() {
+    setNav('pos');
+    destroyCharts();
+    if (drawerOpen()) hideDrawer();
+    $('.filters').hidden = true;
+    await window.V2Settings.renderPosPage(main(), {
+      companyId: state.companyId, companyName: state.companyName || state.user.company_name, userId: state.user.id,
+      isKss: state.user.role === 'kss_superadmin', isAdmin: state.user.role === 'kss_superadmin' || state.user.role === 'company_admin',
+      openModal, closeModal, errorBox, confirmBox, go, setGuard: (fn) => { guard = fn; },
+    });
+  }
   // ---------- settings (public/v2-settings.js) ----------
   async function pageSettings(section, sub) {
     setNav('settings');
@@ -868,6 +880,7 @@
       if ((m = p.match(/^\/v2\/reports\/([\w-]+)$/))) await pageReport(m[1]);
       else if (p === '/v2/reports') await pageReports();
       else if ((m = p.match(/^\/v2\/dashboards\/(\d+)$/))) await pageDashboards(m[1]);
+      else if (p === '/v2/pos') await pagePos();
       else if ((m = p.match(/^\/v2\/settings(?:\/([\w-]+))?(?:\/(\d+))?$/))) await pageSettings(m[1], m[2]);
       else if ((m = p.match(/^\/v2\/admin(?:\/(.*))?$/))) await pageAdmin((m[1] || '').split('/').filter(Boolean));
       else if (p === '/v2/support') await pageSupport();
@@ -880,7 +893,7 @@
     const a = e.target.closest('a[data-link], a[data-nav], a.rail-logo');
     if (!a || e.metaKey || e.ctrlKey) return;
     e.preventDefault();
-    go(a.getAttribute('href')).then(() => main().focus());
+    go(a.getAttribute('href')).then(() => main().focus({ preventScroll: true }));
   });
   window.addEventListener('popstate', onPop);
   window.addEventListener('beforeunload', (e) => { if (guard && guard()) { e.preventDefault(); e.returnValue = ''; } });
@@ -981,6 +994,7 @@
     $('#acct-full').textContent = whoFull;
     $('#acct-initial').textContent = (state.user.display_name || state.user.email || '?').trim().charAt(0).toUpperCase();
     $('#acct-btn').setAttribute('aria-label', `บัญชี: ${whoFull}`);
+    $('#nav-pos').hidden = !(state.user.role === 'kss_superadmin' || state.user.role === 'company_admin');
     if (state.user.role === 'kss_superadmin') {
       $('#nav-admin').hidden = false;
       const sel = $('#company-pick');

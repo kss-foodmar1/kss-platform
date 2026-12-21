@@ -298,6 +298,8 @@
     'หน้ารายงาน': 'Reports page',
     'ออกจากระบบ': 'Sign out',
     'ตั้งค่า': 'Settings',
+    'ยอดขาย POS': 'POS sales',
+    'หน้านี้สำหรับผู้ดูแลบริษัท': 'This page is for company admins',
     'แจ้งปัญหาหรือขอฟีเจอร์ ทีม KSS เห็นทุกเรื่องและตอบกลับที่หน้านี้': 'Report a bug or request a feature. The KSS team sees every one and answers on this page',
     'เรื่องอะไร': 'What is it about',
     'แจ้งปัญหา (Bug)': 'Report a bug',
